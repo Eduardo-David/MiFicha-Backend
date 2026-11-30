@@ -20,6 +20,7 @@ from src.features.users.application.exceptions import (
 from src.features.users.domain.exceptions import RestriccionTiempoException, ValidationError
 from src.features.users.application.login_use_case import LoginUseCase
 from src.features.users.application.register_user_use_case import RegisterUserUseCase
+from src.features.users.application.get_profile_use_case import GetProfileUseCase
 from src.features.users.application.update_profile_use_case import UpdateProfileUseCase
 from src.features.users.application.delete_account_use_case import DeleteAccountUseCase
 from src.features.users.application.ports import ITokenService, IOCRService, IUnitOfWork
@@ -75,6 +76,19 @@ class UserRegisterResponse(BaseModel):
     id: uuid.UUID
     email: str
     role: str
+
+
+class UserProfileResponse(BaseModel):
+    """Schema for authenticated user profile response."""
+    id: uuid.UUID
+    email: str
+    role: str
+    first_name: Optional[str] = None
+    last_name: Optional[str] = None
+    identity_card: Optional[str] = None
+    birth_date: Optional[date] = None
+    phone: Optional[str] = None
+    last_profile_update: Optional[str] = None
 
 
 class UserUpdateProfileRequest(BaseModel):
@@ -194,6 +208,16 @@ def get_update_profile_use_case(
     )
 
 
+def get_get_profile_use_case(
+    user_repo: IUserRepository = Depends(get_user_repository),
+    persona_repo: IPersonaRepository = Depends(get_persona_repository),
+) -> GetProfileUseCase:
+    return GetProfileUseCase(
+        user_repo=user_repo,
+        persona_repo=persona_repo,
+    )
+
+
 def get_delete_account_use_case(
     uow: IUnitOfWork = Depends(get_unit_of_work),
     user_repo: IUserRepository = Depends(get_user_repository),
@@ -244,6 +268,22 @@ def register_user(
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=str(e)
+        )
+
+
+@users_router.get("/perfil", response_model=UserProfileResponse, status_code=status.HTTP_200_OK)
+def get_profile(
+    user_id: uuid.UUID = Depends(get_current_user_id),
+    use_case: GetProfileUseCase = Depends(get_get_profile_use_case),
+) -> UserProfileResponse:
+    """Get authenticated user's profile and personal details."""
+    try:
+        result = use_case.execute(user_id=user_id)
+        return UserProfileResponse(**result)
+    except InvalidCredentialsException as e:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=str(e),
         )
 
 

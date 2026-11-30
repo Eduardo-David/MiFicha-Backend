@@ -19,8 +19,11 @@ Todas las rutas de este documento se expresan relativas a esa base URL.
 | `GET` | `/health` | Disponible | Verificar que el backend responde. |
 | `POST` | `/auth/login` | Disponible | Autenticar una cuenta existente y recibir un JWT. |
 | `POST` | `/usuarios` | Disponible | Crear una cuenta, su identidad y su dispositivo. |
+| `GET` | `/usuarios/perfil` | Disponible | Obtener los datos personales y de contacto del usuario autenticado. |
 | `PUT` | `/usuarios/perfil` | Disponible | Modificar datos de contacto (email, teléfono) con restricción de 24 horas. |
 | `DELETE` | `/usuarios/cuenta` | Disponible | Eliminar cuenta con challenge de contraseña y liberación de hardware/cédula. |
+
+> **CORS habilitado:** El backend permite peticiones desde orígenes web y móviles (`*`) para facilitar el consumo desde cualquier cliente frontend.
 
 ## 1. Health check
 
@@ -178,6 +181,41 @@ El mensaje exacto puede identificar el campo en conflicto, pero nunca debe inclu
 #### `422 Unprocessable Content`
 
 Se devuelve cuando faltan campos o no cumplen las reglas de formato, por ejemplo, email inválido, contraseña corta, teléfono inválido, fecha ausente o `android_id` vacío.
+
+## 3.5. Consultar Perfil del Usuario Autenticado
+
+> **Estado:** Implementado y disponible. Requiere token Bearer de autenticación.
+
+Devuelve los datos de cuenta y datos personales (`Persona`) del paciente autenticado para mostrar su nombre en el inicio o prellenar su formulario de perfil.
+
+### Request
+
+```http
+GET /api/v1/usuarios/perfil
+Authorization: Bearer <jwt>
+```
+
+### Response `200 OK`
+
+```json
+{
+  "id": "<user-uuid>",
+  "email": "laura.perez@example.com",
+  "role": "patient",
+  "first_name": "Laura",
+  "last_name": "Pérez",
+  "identity_card": "V-87654321-0",
+  "birth_date": "1992-11-08",
+  "phone": "71234567",
+  "last_profile_update": "2026-11-13T17:30:00+00:00"
+}
+```
+
+### Errors
+
+#### `401 Unauthorized`
+
+Token inválido, expirado o faltante.
 
 ## 4. Actualizar Perfil - A-006
 
