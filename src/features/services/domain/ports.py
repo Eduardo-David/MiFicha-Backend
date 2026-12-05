@@ -7,9 +7,10 @@ Zero external dependencies: only Python standard library.
 from __future__ import annotations
 
 import abc
+import uuid
 from typing import List, Optional
 
-from .models import ServicioMedico
+from .models import DayOfWeekEnum, HorarioAtencion, ServicioMedico
 
 
 class IServiceRepository(abc.ABC):
@@ -36,4 +37,40 @@ class IServiceRepository(abc.ABC):
     @abc.abstractmethod
     def list_all(self, active_only: bool = False) -> List[ServicioMedico]:
         """Return all services, or only active ones when active_only is True."""
+        raise NotImplementedError
+
+
+class IScheduleRepository(abc.ABC):
+    """Port for HorarioAtencion persistence and lookup (CU-06 / B-005)."""
+
+    @abc.abstractmethod
+    def get_by_doctor(self, doctor_id: uuid.UUID) -> List[HorarioAtencion]:
+        """Return all active schedule blocks configured for doctor_id."""
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def get_for_doctor_and_day(
+        self,
+        doctor_id: uuid.UUID,
+        day_of_week: DayOfWeekEnum,
+    ) -> List[HorarioAtencion]:
+        """Return active schedule blocks for doctor_id on a given weekday."""
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def save_many(self, schedules: List[HorarioAtencion]) -> None:
+        """Persist new or updated doctor schedule blocks."""
+        raise NotImplementedError
+
+
+class IActiveReservationChecker(abc.ABC):
+    """Port to verify whether a doctor has active EN_ESPERA tokens on a weekday."""
+
+    @abc.abstractmethod
+    def has_active_reservations(
+        self,
+        doctor_id: uuid.UUID,
+        day_of_week: Optional[DayOfWeekEnum] = None,
+    ) -> bool:
+        """Return True if active EN_ESPERA reservations exist for the doctor/day."""
         raise NotImplementedError

@@ -1,0 +1,287 @@
+"""FastAPI router for Hospital Staff User Management (/api/v1/admin/users)."""
+
+from __future__ import annotations
+
+import uuid
+from typing import List, Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from sqlmodel import Session
+
+from src.core.database import get_session
+from src.core.security import require_roles
+from src.features.services.domain.ports import IServiceRepository
+from src.features.services.presentation.routes import get_service_repository
+from src.features.users.application.manage_staff_use_cases import (
+    CreateStaffAccountUseCase,
+    ListStaffAccountsUseCase,
+    ResendStaffCredentialsUseCase,
+    UpdateStaffStatusUseCase,
+)
+from src.features.users.application.ports import IUnitOfWork
+from src.features.users.data.email_notifier import MockEmailService
+from src.features.users.data.repositories import SqlAlchemyUserRepository
+from src.features.users.domain.exceptions import (
+    CorreoDuplicadoError,
+    EspecialidadRequeridaError,
+    StaffNotFoundError,
+    ValidationError,
+)
+from src.features.users.domain.models import RolPersonal, User
+from src.features.users.domain.ports import (
+    IEmailService,
+    IPasswordHasher,
+    IStaffRepository,
+    IUserRepository,
+)
+from src.features.users.presentation.routes import (
+    get_password_hasher,
+    get_unit_of_work,
+    get_user_repository,
+)
+
+admin_users_router = APIRouter()
+require_staff_admin = require_roles(
+    "admin",
+    detail="No tiene privilegios de Administrador para gestionar personal",
+)
+
+
+class StaffCreateRequest(BaseModel):
+    """Schema for creating a hospital doctor or administrator account."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    full_name: str = Field(..., min_length=2, max_length=150)
+    email: EmailStr
+    role: RolPersonal
+    especialidad_id: Optional[uuid.UUID] = None
+
+
+class StaffCreateResponse(BaseModel):
+    """Schema returned upon staff account creation."""
+
+    message: str = "Cuenta de personal creada exitosamente."
+    user_id: uuid.UUID
+    full_name: Optional[str] = None
+    email: str
+    role: str
+    especialidad_id: Optional[str] = None
+    must_change_password: bool
+    email_status: str
+
+
+class StaffUserResponse(BaseModel):
+    """Schema representing a staff member in admin listings."""
+
+    user_id: uuid.UUID
+    full_name: Optional[str] = None
+    email: str
+    role: str
+    especialidad_id: Optional[str] = None
+    is_active: bool
+    must_change_password: bool
+    email_status: Optional[str] = None
+
+    @classmethod
+    def from_domain(cls, user: User) -> StaffUserResponse:
+        return cls(
+            user_id=user.id,
+            full_name=user.full_name,
+            email=user.email,
+            role=user.role,
+            especialidad_id=user.especialidad_id,
+            is_active=user.is_active,
+            must_change_password=user.must_change_password,
+            email_status=user.email_status,
+        )
+
+
+class UpdateStaffStatusRequest(BaseModel):
+    """Schema for activating or inactivating a staff account."""
+
+    is_active: bool
+
+
+class UpdateStaffStatusResponse(BaseModel):
+    """Schema returned after updating staff account status."""
+
+    message: str = "Estado de la cuenta actualizado exitosamente."
+    user_id: uuid.UUID
+    is_active: bool
+
+
+class ResendEmailResponse(BaseModel):
+    """Schema returned after re-attempting credential email dispatch."""
+
+    message: str = "Correo con credenciales reenviado exitosamente."
+    user_id: uuid.UUID
+    email_status: str
+
+
+# Dependency Providers
+def get_staff_repository(
+    session: Session = Depends(get_session),
+) -> IStaffRepository:
+    """Provide the SQLAlchemy-backed staff query repository."""
+    return SqlAlchemyUserRepository(session)
+
+
+def get_email_service() -> IEmailService:
+    """Provide the credential email delivery adapter."""
+    return MockEmailService()
+
+
+def get_create_staff_use_case(
+    uow: IUnitOfWork = Depends(get_unit_of_work),
+    user_repo: IUserRepository = Depends(get_user_repository),
+    service_repo: IServiceRepository = Depends(get_service_repository),
+    password_hasher: IPasswordHasher = Depends(get_password_hasher),
+    email_service: IEmailService = Depends(get_email_service),
+) -> CreateStaffAccountUseCase:
+    return CreateStaffAccountUseCase(
+        uow=uow,
+        user_repo=user_repo,
+        service_repo=service_repo,
+        password_hasher=password_hasher,
+        email_service=email_service,
+    )
+
+
+def get_list_staff_use_case(
+    staff_repo: IStaffRepository = Depends(get_staff_repository),
+) -> ListStaffAccountsUseCase:
+    return ListStaffAccountsUseCase(staff_repo=staff_repo)
+
+
+def get_update_staff_status_use_case(
+    uow: IUnitOfWork = Depends(get_unit_of_work),
+    user_repo: IUserRepository = Depends(get_user_repository),
+) -> UpdateStaffStatusUseCase:
+    return UpdateStaffStatusUseCase(uow=uow, user_repo=user_repo)
+
+
+def get_resend_credentials_use_case(
+    uow: IUnitOfWork = Depends(get_unit_of_work),
+    user_repo: IUserRepository = Depends(get_user_repository),
+    password_hasher: IPasswordHasher = Depends(get_password_hasher),
+    email_service: IEmailService = Depends(get_email_service),
+) -> ResendStaffCredentialsUseCase:
+    return ResendStaffCredentialsUseCase(
+        uow=uow,
+        user_repo=user_repo,
+        password_hasher=password_hasher,
+        email_service=email_service,
+    )
+
+
+@admin_users_router.post(
+    "",
+    response_model=StaffCreateResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_staff_user(
+    request: StaffCreateRequest,
+    _admin: User = Depends(require_staff_admin),
+    use_case: CreateStaffAccountUseCase = Depends(get_create_staff_use_case),
+) -> StaffCreateResponse:
+    """Register a new doctor or admin user and dispatch temporary credentials."""
+    try:
+        user = use_case.execute(
+            full_name=request.full_name,
+            email=str(request.email),
+            role=request.role.value,
+            especialidad_id=(
+                str(request.especialidad_id)
+                if request.especialidad_id is not None
+                else None
+            ),
+        )
+        return StaffCreateResponse(
+            user_id=user.id,
+            full_name=user.full_name,
+            email=user.email,
+            role=user.role,
+            especialidad_id=user.especialidad_id,
+            must_change_password=user.must_change_password,
+            email_status=user.email_status or "PENDING_RETRY",
+        )
+    except CorreoDuplicadoError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(exc),
+        )
+    except (EspecialidadRequeridaError, ValidationError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        )
+
+
+@admin_users_router.get(
+    "",
+    response_model=List[StaffUserResponse],
+    status_code=status.HTTP_200_OK,
+)
+def list_staff_users(
+    role: Optional[RolPersonal] = Query(default=None),
+    is_active: Optional[bool] = Query(default=None),
+    _admin: User = Depends(require_staff_admin),
+    use_case: ListStaffAccountsUseCase = Depends(get_list_staff_use_case),
+) -> List[StaffUserResponse]:
+    """List hospital staff accounts with optional role and active status filters."""
+    users = use_case.execute(
+        role=role.value if role is not None else None,
+        is_active=is_active,
+    )
+    return [StaffUserResponse.from_domain(user) for user in users]
+
+
+@admin_users_router.patch(
+    "/{user_id}/status",
+    response_model=UpdateStaffStatusResponse,
+    status_code=status.HTTP_200_OK,
+)
+def update_staff_status(
+    user_id: uuid.UUID,
+    request: UpdateStaffStatusRequest,
+    _admin: User = Depends(require_staff_admin),
+    use_case: UpdateStaffStatusUseCase = Depends(get_update_staff_status_use_case),
+) -> UpdateStaffStatusResponse:
+    """Activate or logically inactivate a hospital staff account."""
+    try:
+        user = use_case.execute(user_id=user_id, is_active=request.is_active)
+        return UpdateStaffStatusResponse(
+            user_id=user.id,
+            is_active=user.is_active,
+        )
+    except StaffNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        )
+
+
+@admin_users_router.post(
+    "/{user_id}/resend-email",
+    response_model=ResendEmailResponse,
+    status_code=status.HTTP_200_OK,
+)
+def resend_staff_credentials_email(
+    user_id: uuid.UUID,
+    _admin: User = Depends(require_staff_admin),
+    use_case: ResendStaffCredentialsUseCase = Depends(get_resend_credentials_use_case),
+) -> ResendEmailResponse:
+    """Re-generate temporary credentials and retry email delivery for a staff user."""
+    try:
+        user = use_case.execute(user_id=user_id)
+        return ResendEmailResponse(
+            user_id=user.id,
+            email_status=user.email_status or "PENDING_RETRY",
+        )
+    except StaffNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        )

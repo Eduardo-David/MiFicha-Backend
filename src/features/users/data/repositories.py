@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import timezone
+from typing import List, Optional
 
 from sqlmodel import Session, select
 
@@ -21,6 +22,7 @@ from src.features.users.domain.ports import (
     IUserRepository,
     IPersonaRepository,
     IDeviceRepository,
+    IStaffRepository,
 )
 from src.features.users.application.ports import IUnitOfWork
 
@@ -45,11 +47,27 @@ class SqlAlchemyUnitOfWork(IUnitOfWork):
         self.session.rollback()
 
 
-class SqlAlchemyUserRepository(IUserRepository):
+class SqlAlchemyUserRepository(IUserRepository, IStaffRepository):
     """Repository adapter backed by SQLModel/PostgreSQL."""
 
     def __init__(self, session: Session) -> None:
         self.session = session
+
+    @staticmethod
+    def _to_domain(db_user: DbUser) -> DomainUser:
+        return DomainUser(
+            id=db_user.id,
+            persona_id=db_user.persona_id,
+            email=db_user.email,
+            password_hash=db_user.password_hash,
+            role=db_user.role,
+            last_profile_update=db_user.last_profile_update,
+            full_name=db_user.full_name,
+            especialidad_id=db_user.especialidad_id,
+            is_active=db_user.is_active,
+            must_change_password=db_user.must_change_password,
+            email_status=db_user.email_status,
+        )
 
     def save(self, user: DomainUser) -> None:
         """Persist or update a user."""
@@ -67,6 +85,11 @@ class SqlAlchemyUserRepository(IUserRepository):
                 password_hash=user.password_hash,
                 role=user.role,
                 last_profile_update=lpu,
+                full_name=user.full_name,
+                especialidad_id=user.especialidad_id,
+                is_active=user.is_active,
+                must_change_password=user.must_change_password,
+                email_status=user.email_status,
             )
             self.session.add(db_user)
         else:
@@ -74,6 +97,11 @@ class SqlAlchemyUserRepository(IUserRepository):
             db_user.password_hash = user.password_hash
             db_user.role = user.role
             db_user.last_profile_update = lpu
+            db_user.full_name = user.full_name
+            db_user.especialidad_id = user.especialidad_id
+            db_user.is_active = user.is_active
+            db_user.must_change_password = user.must_change_password
+            db_user.email_status = user.email_status
         self.session.flush()
 
     def find_by_id(self, user_id: uuid.UUID) -> Optional[DomainUser]:
@@ -82,14 +110,7 @@ class SqlAlchemyUserRepository(IUserRepository):
         db_user = self.session.exec(statement).first()
         if db_user is None:
             return None
-        return DomainUser(
-            id=db_user.id,
-            persona_id=db_user.persona_id,
-            email=db_user.email,
-            password_hash=db_user.password_hash,
-            role=db_user.role,
-            last_profile_update=db_user.last_profile_update,
-        )
+        return self._to_domain(db_user)
 
     def find_by_email(self, email: str) -> Optional[DomainUser]:
         """Find a user by email address."""
@@ -97,14 +118,21 @@ class SqlAlchemyUserRepository(IUserRepository):
         db_user = self.session.exec(statement).first()
         if db_user is None:
             return None
-        return DomainUser(
-            id=db_user.id,
-            persona_id=db_user.persona_id,
-            email=db_user.email,
-            password_hash=db_user.password_hash,
-            role=db_user.role,
-            last_profile_update=db_user.last_profile_update,
-        )
+        return self._to_domain(db_user)
+
+    def list_staff(
+        self,
+        role: Optional[str] = None,
+        is_active: Optional[bool] = None,
+    ) -> List[DomainUser]:
+        """List staff users (doctor/admin) with optional role and status filters."""
+        statement = select(DbUser).where(DbUser.role.in_(["doctor", "admin"]))
+        if role is not None:
+            statement = statement.where(DbUser.role == role)
+        if is_active is not None:
+            statement = statement.where(DbUser.is_active.is_(is_active))
+        statement = statement.order_by(DbUser.created_at.desc())
+        return [self._to_domain(item) for item in self.session.exec(statement).all()]
 
     def delete(self, user_id: uuid.UUID) -> None:
         """Delete a user by id."""

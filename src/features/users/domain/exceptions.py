@@ -32,3 +32,30 @@ class RestriccionTiempoException(DomainException):
         )
         super().__init__(message)
         self.time_remaining = time_remaining
+
+
+class EspecialidadRequeridaError(DomainException):
+    """Raised when a doctor account lacks a valid active medical specialty."""
+
+    def __init__(
+        self,
+        message: str = "Es obligatorio asignar una especialidad médica válida para la cuenta de Doctor",
+    ):
+        super().__init__(message)
+
+
+class CorreoDuplicadoError(DomainException):
+    """Raised when registering a staff account with an already registered email."""
+
+    def __init__(
+        self,
+        message: str = "El correo electrónico ya se encuentra registrado",
+    ):
+        super().__init__(message)
+
+
+class StaffNotFoundError(DomainException):
+    """Raised when a requested staff user account does not exist."""
+
+    def __init__(self, message: str = "Usuario de personal no encontrado"):
+        super().__init__(message)

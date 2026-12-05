@@ -2,16 +2,15 @@
 
 from __future__ import annotations
 
-import uuid
 from datetime import datetime
-from typing import List, Optional
+from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field
 from sqlmodel import Session
 
 from src.core.database import get_session
+from src.core.security import get_current_user, require_admin
 from src.features.services.application.ports import IServiceUnitOfWork
 from src.features.services.application.services_use_cases import (
     CreateServiceUseCase,
@@ -29,17 +28,9 @@ from src.features.services.domain.exceptions import (
 )
 from src.features.services.domain.models import ServicioMedico
 from src.features.services.domain.ports import IServiceRepository
-from src.features.users.application.exceptions import InvalidTokenException
-from src.features.users.application.ports import ITokenService
 from src.features.users.domain.models import User
-from src.features.users.domain.ports import IUserRepository
-from src.features.users.presentation.routes import (
-    get_token_service,
-    get_user_repository,
-)
 
 services_router = APIRouter()
-bearer_scheme = HTTPBearer(auto_error=False)
 
 
 class CreateServiceRequest(BaseModel):
@@ -94,52 +85,6 @@ def get_service_unit_of_work(
 ) -> IServiceUnitOfWork:
     """Provide the SQLAlchemy Unit of Work for medical service writes."""
     return SqlAlchemyServiceUnitOfWork(session)
-
-
-def get_current_user(
-    credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
-    token_service: ITokenService = Depends(get_token_service),
-    user_repo: IUserRepository = Depends(get_user_repository),
-) -> User:
-    """Authenticate Bearer JWT and resolve the User entity via IUserRepository."""
-    if credentials is None or not credentials.credentials:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Authentication token is missing",
-        )
-
-    try:
-        payload = token_service.verify_token(credentials.credentials)
-        user_id_str = payload.get("sub")
-        if not user_id_str:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid authentication token",
-            )
-        user_id = uuid.UUID(user_id_str)
-    except (InvalidTokenException, ValueError):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid authentication token",
-        )
-
-    user = user_repo.find_by_id(user_id)
-    if user is None:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid authentication token",
-        )
-    return user
-
-
-def require_admin(current_user: User = Depends(get_current_user)) -> User:
-    """Enforce that the authenticated user holds the 'admin' role."""
-    if current_user.role != "admin":
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Insufficient privileges: admin role required",
-        )
-    return current_user
 
 
 def get_create_service_use_case(

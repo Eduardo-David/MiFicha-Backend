@@ -59,7 +59,8 @@ class DeleteAccountUseCase:
         with self.uow:
             self.device_repo.delete_by_user_id(user.id)
             self.user_repo.delete(user.id)
-            self.persona_repo.delete(persona_id)
+            if persona_id is not None:
+                self.persona_repo.delete(persona_id)
             self.uow.commit()
 
         return {

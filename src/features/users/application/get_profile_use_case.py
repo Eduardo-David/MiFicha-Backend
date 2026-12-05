@@ -36,7 +36,11 @@ class GetProfileUseCase:
         if user is None:
             raise InvalidCredentialsException("User not found")
 
-        persona = self.persona_repo.find_by_id(user.persona_id)
+        persona = (
+            self.persona_repo.find_by_id(user.persona_id)
+            if user.persona_id is not None
+            else None
+        )
 
         return {
             "id": user.id,

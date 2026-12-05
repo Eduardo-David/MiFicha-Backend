@@ -1,9 +1,9 @@
-"""SQLModel database schema for Medical Services and Specialties."""
+"""SQLModel database schema for Medical Services, Specialties, and Doctor Schedules."""
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
-from uuid import uuid4
+from datetime import datetime, time, timezone
+from uuid import UUID, uuid4
 
 import sqlalchemy as sa
 from sqlmodel import Field, SQLModel
@@ -34,3 +34,36 @@ class ServicioMedicoDB(SQLModel, table=True):
         default_factory=lambda: datetime.now(timezone.utc),
         nullable=False,
     )
+
+
+class HorarioAtencionDB(SQLModel, table=True):
+    """PostgreSQL persistence model for recurring weekly doctor schedules."""
+
+    __tablename__ = "horario_atencion"
+
+    id: str = Field(
+        default_factory=lambda: str(uuid4()),
+        primary_key=True,
+        max_length=64,
+    )
+    service_id: str = Field(
+        sa_column=sa.Column(
+            sa.String(64),
+            sa.ForeignKey("servicio_medico.id", ondelete="RESTRICT"),
+            nullable=False,
+            index=True,
+        )
+    )
+    doctor_id: UUID = Field(
+        sa_column=sa.Column(
+            sa.Uuid(),
+            sa.ForeignKey("user.id", ondelete="CASCADE"),
+            nullable=False,
+            index=True,
+        )
+    )
+    day_of_week: str = Field(nullable=False, max_length=16, index=True)
+    start_time: time = Field(nullable=False)
+    end_time: time = Field(nullable=False)
+    max_tokens: int = Field(nullable=False)
+    is_active: bool = Field(default=True, nullable=False, index=True)

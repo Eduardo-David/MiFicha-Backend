@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import abc
 import uuid
-from typing import Optional
+from typing import List, Optional
 
 from .models import Device, Persona, User
 
@@ -165,4 +165,31 @@ class IDeviceRepository(abc.ABC):
         Args:
             user_id: UUID of the user whose devices to delete.
         """
+        raise NotImplementedError
+
+
+class IStaffRepository(abc.ABC):
+    """Segregated query port for hospital staff user accounts (CU-11)."""
+
+    @abc.abstractmethod
+    def list_staff(
+        self,
+        role: Optional[str] = None,
+        is_active: Optional[bool] = None,
+    ) -> List[User]:
+        """List staff accounts (doctor/admin) with optional filters."""
+        raise NotImplementedError
+
+
+class IEmailService(abc.ABC):
+    """Port for dispatching credential emails to newly created staff accounts."""
+
+    @abc.abstractmethod
+    def send_credentials_email(
+        self,
+        email: str,
+        temp_password: str,
+        user_name: str,
+    ) -> bool:
+        """Send temporary login credentials to the staff member's email."""
         raise NotImplementedError

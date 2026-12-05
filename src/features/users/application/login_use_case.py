@@ -6,6 +6,8 @@ strictly enforcing anti-timing attack protection and unified error handling.
 
 from __future__ import annotations
 
+from typing import Any, Dict
+
 from src.features.users.application.exceptions import InvalidCredentialsException
 from src.features.users.application.ports import ITokenService
 from src.features.users.domain.ports import IPasswordHasher, IUserRepository
@@ -28,19 +30,8 @@ class LoginUseCase:
         self.password_hasher = password_hasher
         self.token_service = token_service
 
-    def execute(self, email: str, password: str) -> str:
-        """Authenticate user credentials and return an access token.
-
-        Args:
-            email: Plain email address from request.
-            password: Plain password from request.
-
-        Returns:
-            Encoded JWT access token string.
-
-        Raises:
-            InvalidCredentialsException: If credentials are invalid or user not found.
-        """
+    def authenticate(self, email: str, password: str) -> Dict[str, Any]:
+        """Authenticate credentials and return token payload with password-change flag."""
         user = self.user_repo.find_by_email(email)
 
         if user is None:
@@ -51,4 +42,16 @@ class LoginUseCase:
         if not self.password_hasher.verify(password, user.password_hash):
             raise InvalidCredentialsException()
 
-        return self.token_service.create_access_token({"sub": str(user.id)})
+        if not user.is_active:
+            raise InvalidCredentialsException()
+
+        access_token = self.token_service.create_access_token({"sub": str(user.id)})
+        return {
+            "access_token": access_token,
+            "token_type": "bearer",
+            "must_change_password": user.must_change_password,
+        }
+
+    def execute(self, email: str, password: str) -> str:
+        """Authenticate user credentials and return an access token."""
+        return self.authenticate(email=email, password=password)["access_token"]

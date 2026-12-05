@@ -33,3 +33,46 @@ class ServiceNotFoundError(ServiceDomainException):
 
     def __init__(self, message: str = "Servicio medico no encontrado") -> None:
         super().__init__(message)
+
+
+class HorarioTraslapadoError(ServiceDomainException):
+    """Raised when two schedule blocks for the same doctor and day overlap."""
+
+    def __init__(
+        self,
+        message: str = "El rango de horario ingresado se traslapa con una agenda existente",
+    ) -> None:
+        super().__init__(message)
+
+
+class CapacidadExcedidaError(ServiceDomainException):
+    """Raised when max_tokens exceeds available 15-minute slots in the range."""
+
+    def __init__(
+        self,
+        message: str = "El número de cupos excede la capacidad del rango horario configurado",
+    ) -> None:
+        super().__init__(message)
+
+
+class AgendaConReservasError(ServiceDomainException):
+    """Raised when modifying/shrinking a schedule that has active EN_ESPERA tokens."""
+
+    def __init__(
+        self,
+        message: str = (
+            "No es posible modificar o reducir la agenda porque existen fichas "
+            "reservadas activas en este horario"
+        ),
+    ) -> None:
+        super().__init__(message)
+
+
+class UnauthorizedScheduleModificationError(ServiceDomainException):
+    """Raised when a doctor attempts to modify another doctor's schedule."""
+
+    def __init__(
+        self,
+        message: str = "No tiene autorización para modificar la agenda de este médico",
+    ) -> None:
+        super().__init__(message)

@@ -12,6 +12,7 @@ from src.core.config import Settings
 from sqlmodel import SQLModel
 from src.features.users.data import models
 from src.features.services.data import models as services_models  # noqa: F401
+from src.features.appointments.data import models as appointments_models  # noqa: F401
 
 # this is the Alembic Config object, which provides
 # access to the values within the .ini file in use.

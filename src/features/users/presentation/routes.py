@@ -57,6 +57,7 @@ class TokenResponse(BaseModel):
     """Schema for successful authentication response."""
     access_token: str
     token_type: str = "bearer"
+    must_change_password: bool = False
 
 
 class UserRegisterRequest(BaseModel):
@@ -241,8 +242,8 @@ def login(
 ) -> TokenResponse:
     """Authenticate user with email and password and issue a JWT token."""
     try:
-        access_token = use_case.execute(email=request.email, password=request.password)
-        return TokenResponse(access_token=access_token, token_type="bearer")
+        auth_result = use_case.authenticate(email=request.email, password=request.password)
+        return TokenResponse(**auth_result)
     except InvalidCredentialsException:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

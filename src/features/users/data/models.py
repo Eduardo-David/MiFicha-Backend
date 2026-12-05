@@ -29,8 +29,22 @@ class User(SQLModel, table=True):
     role: str = Field(nullable=False)
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc), nullable=False)
     last_profile_update: datetime = Field(default_factory=lambda: datetime.now(timezone.utc), nullable=False)
-    persona_id: UUID = Field(
-        sa_column=sa.Column(sa.Uuid(), sa.ForeignKey("persona.id", ondelete="CASCADE"), nullable=False, unique=True)
+    full_name: Optional[str] = Field(default=None, max_length=150)
+    especialidad_id: Optional[str] = Field(
+        default=None,
+        sa_column=sa.Column(
+            sa.String(64),
+            sa.ForeignKey("servicio_medico.id", ondelete="RESTRICT"),
+            nullable=True,
+            index=True,
+        ),
+    )
+    is_active: bool = Field(default=True, nullable=False, index=True)
+    must_change_password: bool = Field(default=False, nullable=False)
+    email_status: Optional[str] = Field(default=None, max_length=32)
+    persona_id: Optional[UUID] = Field(
+        default=None,
+        sa_column=sa.Column(sa.Uuid(), sa.ForeignKey("persona.id", ondelete="CASCADE"), nullable=True, unique=True)
     )
 
     persona: Optional["Persona"] = Relationship(back_populates="user")

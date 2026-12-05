@@ -9,9 +9,14 @@ import re
 import uuid
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
+from enum import Enum
 from typing import Optional
 
-from .exceptions import RestriccionTiempoException, ValidationError
+from .exceptions import (
+    EspecialidadRequeridaError,
+    RestriccionTiempoException,
+    ValidationError,
+)
 
 
 # Module-level compiled regex patterns for performance
@@ -20,6 +25,20 @@ _IDENTITY_CARD_REGEX = re.compile(r"^[A-Za-z0-9]{5,}(-[A-Za-z0-9]+)?$")
 _PHONE_REGEX = re.compile(r"^[67]\d{7}$")
 
 _VALID_ROLES = {"dev", "admin", "doctor", "patient"}
+
+
+class RolPersonal(str, Enum):
+    """Staff roles managed by hospital administrators (CU-11)."""
+
+    DOCTOR = "doctor"
+    ADMIN = "admin"
+
+
+class EmailStatus(str, Enum):
+    """Delivery state for temporary credential dispatch."""
+
+    SENT = "SENT"
+    PENDING_RETRY = "PENDING_RETRY"
 
 
 def _generate_uuid() -> uuid.UUID:
@@ -92,11 +111,16 @@ class User:
     """
 
     id: uuid.UUID = field(default_factory=_generate_uuid)
-    persona_id: uuid.UUID = field(default_factory=_generate_uuid)
+    persona_id: Optional[uuid.UUID] = field(default_factory=_generate_uuid)
     email: str = ""
     password_hash: str = ""
     role: str = ""
     last_profile_update: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    full_name: Optional[str] = None
+    especialidad_id: Optional[str] = None
+    is_active: bool = True
+    must_change_password: bool = False
+    email_status: Optional[str] = None
 
     def __post_init__(self) -> None:
         """Validate role on construction."""
@@ -157,6 +181,87 @@ class User:
         if new_email is not None:
             self.email = new_email
         self.last_profile_update = now
+
+    def activar(self) -> None:
+        """Logically activate the user account."""
+        self.is_active = True
+
+    def inactivar(self) -> None:
+        """Logically deactivate the user account preserving historical records."""
+        self.is_active = False
+
+    def cambiar_estado(self, is_active: bool) -> None:
+        """Apply logical active status transition."""
+        if is_active:
+            self.activar()
+        else:
+            self.inactivar()
+
+    def mark_email_sent(self) -> None:
+        """Record successful credential email delivery."""
+        self.email_status = EmailStatus.SENT.value
+
+    def mark_email_pending_retry(self) -> None:
+        """Mark credential email for administrative retry after delivery failure."""
+        self.email_status = EmailStatus.PENDING_RETRY.value
+
+
+@dataclass(slots=True)
+class UsuarioPersonal:
+    """Domain entity enforcing staff creation invariants (doctor/admin)."""
+
+    full_name: str
+    email: str
+    role: str
+    password_hash: str
+    especialidad_id: Optional[str] = None
+    id: uuid.UUID = field(default_factory=_generate_uuid)
+    is_active: bool = True
+    must_change_password: bool = True
+    email_status: str = EmailStatus.PENDING_RETRY.value
+
+    def __post_init__(self) -> None:
+        self.full_name = self.full_name.strip() if isinstance(self.full_name, str) else ""
+        if not self.full_name:
+            raise ValidationError("full_name cannot be empty", field="full_name")
+
+        self.email = self.email.strip() if isinstance(self.email, str) else ""
+        if not self.email or not _EMAIL_REGEX.match(self.email):
+            raise ValidationError(
+                "email must contain @ and a valid domain with a dot",
+                field="email",
+            )
+
+        if self.role not in {RolPersonal.DOCTOR.value, RolPersonal.ADMIN.value}:
+            raise ValidationError(
+                "staff role must be doctor or admin",
+                field="role",
+            )
+
+        if self.role == RolPersonal.DOCTOR.value:
+            if not self.especialidad_id or not self.especialidad_id.strip():
+                raise EspecialidadRequeridaError()
+            self.especialidad_id = self.especialidad_id.strip()
+        elif self.especialidad_id is not None:
+            raise ValidationError(
+                "admin accounts cannot have an especialidad_id",
+                field="especialidad_id",
+            )
+
+    def to_user(self) -> User:
+        """Convert to the unified User domain entity for persistence."""
+        return User(
+            id=self.id,
+            persona_id=None,
+            email=self.email,
+            password_hash=self.password_hash,
+            role=self.role,
+            full_name=self.full_name,
+            especialidad_id=self.especialidad_id,
+            is_active=self.is_active,
+            must_change_password=self.must_change_password,
+            email_status=self.email_status,
+        )
 
 
 @dataclass(slots=True)
