@@ -175,3 +175,29 @@ def update_service_status(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=str(exc),
         )
+
+
+def get_user_repository(
+    session: Session = Depends(get_session),
+) -> SqlAlchemyUserRepository:
+    """Provide the SQLAlchemy-backed user repository."""
+    return SqlAlchemyUserRepository(session)
+
+
+@services_router.get(
+    "/{service_id}/doctors",
+    response_model=List[User],
+    status_code=status.HTTP_200_OK,
+)
+def list_service_doctors(
+    service_id: str,
+    _current_user: User = Depends(get_current_user),
+    user_repo: SqlAlchemyUserRepository = Depends(get_user_repository),
+) -> List[User]:
+    """List active doctors for a given service/specialty ID.
+    
+    This endpoint is used by the mobile app to show available doctors
+    for a specific medical service/specialty.
+    """
+    doctors = user_repo.list_doctors_by_specialty(specialty_id=service_id, is_active=True)
+    return doctors

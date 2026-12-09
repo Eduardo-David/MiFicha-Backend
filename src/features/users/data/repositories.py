@@ -142,6 +142,25 @@ class SqlAlchemyUserRepository(IUserRepository, IStaffRepository):
             self.session.delete(db_user)
             self.session.flush()
 
+    def list_doctors_by_specialty(
+        self,
+        specialty_id: str,
+        is_active: bool = True,
+    ) -> List[DomainUser]:
+        """List active doctors filtered by specialty (especialidad_id).
+        
+        Filters:
+        - role == "doctor"
+        - is_active matches the provided value
+        - especialidad_id matches the provided specialty_id (converted to string for comparison)
+        """
+        statement = select(DbUser).where(
+            DbUser.role == "doctor",
+            DbUser.is_active.is_(is_active),
+            DbUser.especialidad_id == specialty_id,
+        )
+        return [self._to_domain(item) for item in self.session.exec(statement).all()]
+
 
 class SqlAlchemyPersonaRepository(IPersonaRepository):
     """Persona repository adapter backed by SQLModel/PostgreSQL."""
