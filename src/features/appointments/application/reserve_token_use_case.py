@@ -107,14 +107,14 @@ class ReserveTokenUseCase:
                 exp.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
             )
 
-        if (
-            self.token_repo.find_active_by_patient_and_service(
+        existing_token = self.token_repo.find_active_by_patient_and_service(
                 paciente_id=paciente_id,
                 service_id=service_id_str,
             )
-            is not None
-        ):
-            raise FichaActivaDuplicadaError()
+        if existing_token is not None:
+            raise FichaActivaDuplicadaError(
+                token_number=existing_token.token_number
+            )
 
         schedule_cfg = self.schedule_provider.get_daily_config(
             service_id=service_id_str,

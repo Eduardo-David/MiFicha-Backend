@@ -30,14 +30,16 @@ class PacienteSancionadoError(AppointmentDomainException):
 class FichaActivaDuplicadaError(AppointmentDomainException):
     """Raised when patient already has an EN_ESPERA token in the specialty (RN-03 / E2)."""
 
-    def __init__(
-        self,
-        message: str = (
-            "Ya tiene un turno pendiente en esta especialidad. "
-            "Debe concluirlo o cancelarlo antes de pedir otro"
-        ),
-    ) -> None:
+    def __init__(self, token_number: int = None, message: str = None) -> None:
+        if message is None:
+            if token_number is not None:
+                message = (f"Ya tiene un turno pendiente (número de ficha {token_number}) "
+                          "en esta especialidad. Debe concluirlo o cancelarlo antes de pedir otro")
+            else:
+                message = ("Ya tiene un turno pendiente en esta especialidad. "
+                          "Debe concluirlo o cancelarlo antes de pedir otro")
         super().__init__(message)
+        self.token_number = token_number
 
 
 class CuposAgotadosError(AppointmentDomainException):
