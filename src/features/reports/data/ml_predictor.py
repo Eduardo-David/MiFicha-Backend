@@ -5,9 +5,6 @@ from __future__ import annotations
 import zlib
 from typing import List, Optional
 
-import numpy as np
-from sklearn.linear_model import Ridge
-
 from src.features.reports.domain.models import TokenAnalyticsRow
 from src.features.reports.domain.ports import IWaitTimePredictor
 
@@ -28,10 +25,14 @@ class SklearnWaitTimePredictor(IWaitTimePredictor):
         if not called:
             return 0.0
 
-        waits = np.array([row.wait_time_minutes for row in called], dtype=float)
         if len(called) < 2:
-            return round(float(waits[0]), 2)
+            return round(float(called[0].wait_time_minutes or 0.0), 2)
 
+        # Lazy import keeps FastAPI startup lightweight and reduces idle RAM on 512MB tiers
+        import numpy as np
+        from sklearn.linear_model import Ridge
+
+        waits = np.array([row.wait_time_minutes for row in called], dtype=float)
         features = np.array(
             [
                 [

@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: mificha-backend
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/v1/health
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: JWT_SECRET_KEY
+        generateValue: true
+      - key: CORS_ORIGINS
+        value: "*"
+      - key: STORAGE_BACKEND
+        value: local
+      - key: RUN_MIGRATIONS
+        value: "true"
+      - key: WEB_CONCURRENCY
+        value: "1"

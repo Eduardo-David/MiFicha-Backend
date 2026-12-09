@@ -5,10 +5,6 @@ from __future__ import annotations
 import io
 from datetime import datetime, timezone
 
-from openpyxl import Workbook
-from openpyxl.styles import Alignment, Font, PatternFill
-from openpyxl.utils import get_column_letter
-
 from src.features.reports.domain.models import EstadisticasAtencion
 from src.features.reports.domain.ports import IReportExporter
 
@@ -17,6 +13,10 @@ class OpenpyxlReportExporter(IReportExporter):
     """Render EstadisticasAtencion into a styled multi-table Excel workbook."""
 
     def export_excel(self, stats: EstadisticasAtencion) -> bytes:
+        from openpyxl import Workbook
+        from openpyxl.styles import Alignment, Font, PatternFill
+        from openpyxl.utils import get_column_letter
+
         wb = Workbook()
         ws = wb.active
         ws.title = "Reporte Gerencial"

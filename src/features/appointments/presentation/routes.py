@@ -53,7 +53,7 @@ from src.features.appointments.application.reserve_token_use_case import (
 from src.features.appointments.application.submit_appeal_use_case import (
     SubmitAppealUseCase,
 )
-from src.features.appointments.data.media_storage import LocalStorageService
+from src.features.appointments.data.media_storage import build_media_storage_service
 from src.features.appointments.data.push_notifier import (
     MockPushNotificationService,
     SqlAlchemyDeviceLookup,
@@ -111,7 +111,7 @@ from src.features.users.presentation.routes import get_user_repository
 appointments_router = APIRouter()
 _ws_queue_notifier = WebSocketQueueNotifier()
 _push_notification_service = MockPushNotificationService()
-_media_storage_service = LocalStorageService()
+_media_storage_service = build_media_storage_service()
 
 
 class TokenReservationRequest(BaseModel):
