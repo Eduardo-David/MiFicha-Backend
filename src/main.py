@@ -14,7 +14,7 @@ from src.features.appointments.presentation.admin_appeals_routes import (
 from src.features.appointments.presentation.routes import appointments_router
 from src.features.reports.presentation.routes import admin_reports_router
 from src.features.services.presentation.routes import services_router
-from src.features.services.presentation.schedules_routes import schedules_router
+from src.features.services.presentation.schedules_routes import doctors_router, schedules_router
 from src.features.users.presentation.admin_routes import admin_users_router
 from src.features.users.presentation.routes import auth_router, users_router
 
@@ -65,6 +65,7 @@ app.include_router(
 app.include_router(
     services_router, prefix=f"{settings.API_V1_STR}/services", tags=["services"]
 )
+app.include_router(doctors_router, prefix=f"{settings.API_V1_STR}/doctors", tags=["doctors"])
 app.include_router(
     schedules_router,
     prefix=f"{settings.API_V1_STR}/doctors/schedules",

@@ -59,6 +59,8 @@ class TokenResponse(BaseModel):
     token_type: str = "bearer"
     must_change_password: bool = False
     role: str
+    doctor_id: Optional[uuid.UUID] = None
+    service_id: Optional[str] = None
 
 
 class UserRegisterRequest(BaseModel):
@@ -91,6 +93,8 @@ class UserProfileResponse(BaseModel):
     birth_date: Optional[date] = None
     phone: Optional[str] = None
     last_profile_update: Optional[str] = None
+    doctor_id: Optional[uuid.UUID] = None
+    service_id: Optional[str] = None
 
 
 class UserUpdateProfileRequest(BaseModel):

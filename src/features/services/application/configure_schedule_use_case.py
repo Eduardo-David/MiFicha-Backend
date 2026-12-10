@@ -119,12 +119,21 @@ class ConfigureScheduleUseCase:
 class GetDoctorSchedulesUseCase:
     """Retrieve active recurring schedules for a given doctor."""
 
-    def __init__(self, schedule_repo: IScheduleRepository) -> None:
+    def __init__(self, schedule_repo: IScheduleRepository, user_repo: IUserRepository) -> None:
         self.schedule_repo = schedule_repo
+        self.user_repo = user_repo
 
     def execute(self, doctor_id: uuid.UUID) -> Dict[str, Any]:
         schedules = self.schedule_repo.get_by_doctor(doctor_id)
-        service_id = schedules[0].service_id if schedules else None
+        if schedules:
+            service_id = schedules[0].service_id
+        else:
+            doctor = self.user_repo.find_by_id(doctor_id)
+            service_id = (
+                doctor.especialidad_id
+                if doctor and doctor.role == "doctor" and doctor.is_active
+                else None
+            )
         return {
             "doctor_id": doctor_id,
             "service_id": service_id,

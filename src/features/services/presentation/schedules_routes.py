@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 from sqlmodel import Session, select
 
 from src.core.database import get_session
-from src.core.security import get_current_user, require_roles
+from src.core.security import get_current_user, require_doctor, require_roles
 from src.features.appointments.data.models import FichaMedicaDB
 from src.features.appointments.domain.models import EstadoFicha
 from src.features.services.application.configure_schedule_use_case import (
@@ -43,11 +43,23 @@ from src.features.users.domain.ports import IUserRepository
 from src.features.users.presentation.routes import get_user_repository
 
 schedules_router = APIRouter()
+doctors_router = APIRouter()
 require_schedule_editor = require_roles(
     "doctor",
     "admin",
     detail="No tiene autorización para modificar la agenda de este médico",
 )
+
+
+class CurrentDoctorResponse(BaseModel):
+    doctor_id: uuid.UUID
+    service_id: Optional[str] = None
+
+
+@doctors_router.get("/me", response_model=CurrentDoctorResponse)
+def get_current_doctor(doctor: User = Depends(require_doctor)) -> CurrentDoctorResponse:
+    """Return the authenticated doctor's identity and assigned specialty."""
+    return CurrentDoctorResponse(doctor_id=doctor.id, service_id=doctor.especialidad_id)
 
 
 class ScheduleBlockSchema(BaseModel):
@@ -150,8 +162,9 @@ def get_configure_schedule_use_case(
 
 def get_doctor_schedules_use_case(
     schedule_repo: IScheduleRepository = Depends(get_schedule_repository),
+    user_repo: IUserRepository = Depends(get_user_repository),
 ) -> GetDoctorSchedulesUseCase:
-    return GetDoctorSchedulesUseCase(schedule_repo=schedule_repo)
+    return GetDoctorSchedulesUseCase(schedule_repo=schedule_repo, user_repo=user_repo)
 
 
 @schedules_router.post(

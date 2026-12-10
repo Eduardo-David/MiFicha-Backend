@@ -53,6 +53,8 @@ class LoginUseCase:
             "token_type": "bearer",
             "must_change_password": user.must_change_password,
             "role": user.role,
+            "doctor_id": user.id if user.role == "doctor" else None,
+            "service_id": user.especialidad_id if user.role == "doctor" else None,
         }
 
     def execute(self, email: str, password: str) -> str:

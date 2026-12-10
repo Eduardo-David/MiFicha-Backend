@@ -50,6 +50,7 @@ def user_repo(request):
         email="patient@mificha.com",
         password_hash=hashed_password,
         role=getattr(request, "param", "patient"),
+        especialidad_id=str(uuid.uuid4()) if getattr(request, "param", None) == "doctor" else None,
     )
     repo.save(test_user)
     return repo
@@ -83,6 +84,8 @@ def test_successful_login(client, user_repo):
 
     test_user = user_repo.find_by_email("patient@mificha.com")
     assert data["role"] == test_user.role
+    assert data["doctor_id"] == (str(test_user.id) if test_user.role == "doctor" else None)
+    assert data["service_id"] == test_user.especialidad_id
     assert data["must_change_password"] == test_user.must_change_password
     assert payload["sub"] == str(test_user.id)
     assert payload["role"] == test_user.role

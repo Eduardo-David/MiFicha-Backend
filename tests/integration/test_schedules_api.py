@@ -363,3 +363,53 @@ def test_bdd4_active_reservations_400_and_rbac_403(env):
         headers=doc2_headers,
     )
     assert resp_403.status_code == 403
+
+
+def test_doctor_discovers_assigned_service_before_creating_first_schedule(env):
+    doctor, headers = _seed_user(env["user_repo"], env["jwt"], "doctor", "doctor@example.com")
+    _, patient_headers = _seed_user(env["user_repo"], env["jwt"], "patient", "patient@example.com")
+    service = ServicioMedico(nombre="Pediatria", descripcion="Consulta", requisitos="Carnet")
+    env["service_repo"].save(service)
+    doctor.especialidad_id = service.id
+    env["user_repo"].save(doctor)
+    expected = {"doctor_id": str(doctor.id), "service_id": service.id}
+
+    client = env["client"]
+    assert client.get("/api/v1/doctors/me").status_code == 401
+    assert client.get("/api/v1/doctors/me", headers=patient_headers).status_code == 403
+
+    me = client.get("/api/v1/doctors/me", headers=headers)
+    assert me.status_code == 200
+    assert me.json() == expected
+
+    profile = client.get("/api/v1/usuarios/perfil", headers=headers)
+    assert profile.status_code == 200
+    assert {key: profile.json()[key] for key in expected} == expected
+
+    path = f"/api/v1/doctors/schedules/{me.json()['doctor_id']}"
+    schedules = client.get(path, headers=headers)
+    assert schedules.status_code == 200
+    assert schedules.json() == {**expected, "schedules": []}
+
+    created = client.post(
+        "/api/v1/doctors/schedules",
+        headers=headers,
+        json={
+            **me.json(),
+            "schedules": [
+                {"day_of_week": "MONDAY", "start_time": "09:00:00", "end_time": "10:00:00", "max_tokens": 4},
+            ],
+        },
+    )
+    assert created.status_code == 201
+    assert len(client.get(path, headers=headers).json()["schedules"]) == 1
+
+
+def test_doctor_without_assigned_service_returns_null(env):
+    doctor, headers = _seed_user(env["user_repo"], env["jwt"], "doctor", "unassigned@example.com")
+    client = env["client"]
+    expected = {"doctor_id": str(doctor.id), "service_id": None}
+    assert client.get("/api/v1/doctors/me", headers=headers).json() == expected
+    assert client.get(f"/api/v1/doctors/schedules/{doctor.id}", headers=headers).json() == {
+        **expected, "schedules": [],
+    }

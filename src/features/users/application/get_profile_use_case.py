@@ -46,6 +46,8 @@ class GetProfileUseCase:
             "id": user.id,
             "email": user.email,
             "role": user.role,
+            "doctor_id": user.id if user.role == "doctor" else None,
+            "service_id": user.especialidad_id if user.role == "doctor" else None,
             "first_name": persona.first_name if persona else None,
             "last_name": persona.last_name if persona else None,
             "identity_card": persona.identity_card if persona else None,
