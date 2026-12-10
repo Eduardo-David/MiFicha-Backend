@@ -121,6 +121,7 @@ class User:
     is_active: bool = True
     must_change_password: bool = False
     email_status: Optional[str] = None
+    consultorio: Optional[str] = None
 
     def __post_init__(self) -> None:
         """Validate role on construction."""
@@ -261,6 +262,7 @@ class UsuarioPersonal:
             is_active=self.is_active,
             must_change_password=self.must_change_password,
             email_status=self.email_status,
+            consultorio=self.consultorio,
         )
 
 

@@ -42,6 +42,7 @@ class User(SQLModel, table=True):
     is_active: bool = Field(default=True, nullable=False, index=True)
     must_change_password: bool = Field(default=False, nullable=False)
     email_status: Optional[str] = Field(default=None, max_length=32)
+    consultorio: Optional[str] = Field(default=None, nullable=True, index=True)
     persona_id: Optional[UUID] = Field(
         default=None,
         sa_column=sa.Column(sa.Uuid(), sa.ForeignKey("persona.id", ondelete="CASCADE"), nullable=True, unique=True)
