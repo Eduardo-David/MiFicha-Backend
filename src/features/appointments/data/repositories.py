@@ -31,6 +31,7 @@ from src.features.appointments.domain.models import (
     ImpugnacionSancion,
     SancionPaciente,
 )
+from src.features.users.data.models import Persona as DbPersona, User as DbUser
 from src.features.appointments.domain.ports import (
     IAppealRepository,
     ISanctionRepository,
@@ -139,6 +140,39 @@ class SqlAlchemyTokenRepository(ITokenRepository):
             select(FichaMedicaDB).where(FichaMedicaDB.id == token_id)
         ).first()
         return self._to_domain(row) if row is not None else None
+
+    def list_for_doctor(
+        self,
+        doctor_id: uuid.UUID,
+        service_id: str,
+        target_date: date,
+        estado: Optional[EstadoFicha] = None,
+    ) -> list[tuple[FichaMedica, Optional[str], Optional[str], Optional[str]]]:
+        """Return the doctor's tokens with available patient contact details."""
+        token = FichaMedicaDB
+        statement = (
+            select(
+                token, DbUser.full_name, DbPersona.first_name, DbPersona.last_name,
+                DbPersona.identity_card, DbPersona.phone,
+            )
+            .outerjoin(DbUser, token.paciente_id == DbUser.id)
+            .outerjoin(DbPersona, DbUser.persona_id == DbPersona.id)
+            .where(
+                token.doctor_id == doctor_id,
+                token.service_id == service_id,
+                token.target_date == target_date,
+            )
+            .order_by(token.token_number, token.id)
+        )
+        if estado is not None:
+            statement = statement.where(token.estado == estado.value)
+
+        results = []
+        for row, full_name, first_name, last_name, identity_card, phone in self.session.exec(statement):
+            persona_name = " ".join(filter(None, (first_name, last_name))).strip()
+            patient_name = (full_name or "").strip() or persona_name or None
+            results.append((self._to_domain(row), patient_name, identity_card, phone))
+        return results
 
     def find_active_by_patient_and_service(
         self,

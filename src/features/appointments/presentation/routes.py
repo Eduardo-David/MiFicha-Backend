@@ -6,10 +6,11 @@ from sqlalchemy import select
 from sqlmodel import select
 
 import uuid
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 from typing import Awaitable, Callable, List, Optional, TypeVar
 
 from src.features.appointments.data.models import FichaMedicaDB
+from src.features.appointments.domain.models import EstadoFicha
 from src.features.appointments.data.repositories import (
     SqlAlchemyAppealRepository,
     SqlAlchemyAppointmentUnitOfWork,
@@ -36,7 +37,7 @@ from pydantic import BaseModel
 from sqlmodel import Session
 
 from src.core.database import get_session
-from src.core.security import get_current_user
+from src.core.security import get_current_user, require_doctor
 from src.features.appointments.application.cancel_token_use_case import (
     CancelTokenUseCase,
 )
@@ -123,6 +124,7 @@ from src.features.users.domain.ports import IUserRepository
 from src.features.users.presentation.routes import get_user_repository
 
 appointments_router = APIRouter()
+_HOSPITAL_TIMEZONE = timezone(timedelta(hours=-4))
 _ws_queue_notifier = WebSocketQueueNotifier()
 _push_notification_service = MockPushNotificationService()
 _media_storage_service = build_media_storage_service()
@@ -145,6 +147,21 @@ class TokenReservationResponse(BaseModel):
     tokens_ahead: int
     service_name: str
     status: str
+
+
+class DoctorTokenResponse(BaseModel):
+    token_id: uuid.UUID
+    token_number: int
+    status: EstadoFicha
+    target_date: date
+    estimated_time: datetime
+    patient_name: Optional[str]
+    identity_card: Optional[str]
+    phone: Optional[str]
+    created_at: datetime
+    called_at: Optional[datetime]
+    tolerance_expires_at: Optional[datetime]
+    completed_at: Optional[datetime]
 
 
 class QueueStatusResponse(BaseModel):
@@ -650,6 +667,43 @@ async def submit_sanction_appeal(
         AppointmentValidationError,
     ) as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+
+
+@appointments_router.get("/doctor/tokens", response_model=List[DoctorTokenResponse])
+def list_doctor_tokens(
+    target_date: Optional[date] = Query(default=None, description="Defaults to today in Bolivia."),
+    token_status: Optional[EstadoFicha] = Query(default=None, alias="status"),
+    doctor: User = Depends(require_doctor),
+    session: Session = Depends(get_session),
+) -> List[DoctorTokenResponse]:
+    """List the authenticated doctor's tokens for their assigned specialty."""
+    if not doctor.especialidad_id:
+        return []
+
+    scheduled_date = target_date or datetime.now(_HOSPITAL_TIMEZONE).date()
+    rows = SqlAlchemyTokenRepository(session).list_for_doctor(
+        doctor_id=doctor.id,
+        service_id=doctor.especialidad_id,
+        target_date=scheduled_date,
+        estado=token_status,
+    )
+    return [
+        DoctorTokenResponse(
+            token_id=token.id,
+            token_number=token.token_number,
+            status=token.estado,
+            target_date=token.target_date,
+            estimated_time=token.estimated_time,
+            patient_name=patient_name,
+            identity_card=identity_card,
+            phone=phone,
+            created_at=token.created_at,
+            called_at=token.called_at,
+            tolerance_expires_at=token.tolerance_expires_at,
+            completed_at=token.completed_at,
+        )
+        for token, patient_name, identity_card, phone in rows
+    ]
 
 
 @appointments_router.get(
