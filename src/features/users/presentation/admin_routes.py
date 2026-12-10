@@ -59,6 +59,7 @@ class StaffCreateRequest(BaseModel):
     email: EmailStr
     role: RolPersonal
     especialidad_id: Optional[uuid.UUID] = None
+    consultorio: str = Field(default="Por definir", max_length=120)
 
 
 class StaffCreateResponse(BaseModel):
@@ -70,6 +71,7 @@ class StaffCreateResponse(BaseModel):
     email: str
     role: str
     especialidad_id: Optional[str] = None
+    consultorio: Optional[str] = None
     must_change_password: bool
     email_status: str
 
@@ -85,6 +87,7 @@ class StaffUserResponse(BaseModel):
     is_active: bool
     must_change_password: bool
     email_status: Optional[str] = None
+    consultorio: Optional[str] = None
 
     @classmethod
     def from_domain(cls, user: User) -> StaffUserResponse:
@@ -97,6 +100,7 @@ class StaffUserResponse(BaseModel):
             is_active=user.is_active,
             must_change_password=user.must_change_password,
             email_status=user.email_status,
+            consultorio=user.consultorio,
         )
 
 
@@ -219,6 +223,7 @@ def create_staff_user(
                 if request.especialidad_id is not None
                 else None
             ),
+            consultorio=request.consultorio,
         )
         return StaffCreateResponse(
             user_id=user.id,
@@ -226,6 +231,7 @@ def create_staff_user(
             email=user.email,
             role=user.role,
             especialidad_id=user.especialidad_id,
+            consultorio=user.consultorio,
             must_change_password=user.must_change_password,
             email_status=user.email_status or "PENDING_RETRY",
         )

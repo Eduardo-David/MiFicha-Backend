@@ -96,6 +96,7 @@ class CreateStaffAccountUseCase:
         email: str,
         role: str,
         especialidad_id: Optional[str] = None,
+        consultorio: str = "Por definir",
     ) -> User:
         """Create and persist a staff account, then attempt resilient email dispatch."""
         normalized_email = email.strip()
@@ -118,6 +119,7 @@ class CreateStaffAccountUseCase:
             role=role,
             password_hash=password_hash,
             especialidad_id=str(especialidad_id) if especialidad_id is not None else None,
+            consultorio=consultorio,
         )
         user = staff_entity.to_user()
         user.mark_email_pending_retry()

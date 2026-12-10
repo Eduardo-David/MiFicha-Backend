@@ -220,6 +220,7 @@ class UsuarioPersonal:
     is_active: bool = True
     must_change_password: bool = True
     email_status: str = EmailStatus.PENDING_RETRY.value
+    consultorio: str = "Por definir"
 
     def __post_init__(self) -> None:
         self.full_name = self.full_name.strip() if isinstance(self.full_name, str) else ""
@@ -232,6 +233,8 @@ class UsuarioPersonal:
                 "email must contain @ and a valid domain with a dot",
                 field="email",
             )
+
+        self.consultorio = self.consultorio.strip() if self.consultorio else "Por definir"
 
         if self.role not in {RolPersonal.DOCTOR.value, RolPersonal.ADMIN.value}:
             raise ValidationError(
