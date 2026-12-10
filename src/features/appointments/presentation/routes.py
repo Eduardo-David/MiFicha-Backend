@@ -1,10 +1,24 @@
+#src/features/appointments/presentation/routes.py
 """FastAPI HTTP and WebSocket routers for Medical Appointments (/api/v1/appointments)."""
 
 from __future__ import annotations
+from sqlalchemy import select
+from sqlmodel import select
 
 import uuid
 from datetime import date, datetime
 from typing import Awaitable, Callable, List, Optional, TypeVar
+
+from src.features.appointments.data.models import FichaMedicaDB
+from src.features.appointments.data.repositories import (
+    SqlAlchemyAppealRepository,
+    SqlAlchemyAppointmentUnitOfWork,
+    SqlAlchemySanctionRepository,
+    SqlAlchemyTokenRepository,
+)
+
+
+
 
 from fastapi import (
     APIRouter,
@@ -663,7 +677,7 @@ def get_mi_fichas(
     current_user: User = Depends(get_current_user),
 ) -> List[FichaMedicaResponse]:
     """Obtener las fichas médicas del paciente autenticado.
-    
+
     Devuelve los datos de las fichas del paciente con la información
     básica para mostrar en la vista "Mis Fichas Médicas" de la app Flutter.
     """
@@ -673,47 +687,46 @@ def get_mi_fichas(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Solo los pacientes pueden acceder a esta información",
         )
-    
-    # Obtener el repositorio de tokens
-    from src.features.appointments.data.repositories import SqlAlchemyTokenRepository
-    from src.core.database import get_session
-    
+
     # Crear repositorio y sesión
     session = next(get_session())
-    token_repo = SqlAlchemyTokenRepository(session)
-    
-    # Buscar todas las fichas del paciente
-    statement = select(FichaMedicaDB).where(FichaMedicaDB.paciente_id == current_user.id)
-    fichas_db = session.exec(statement).all()
-    
-    # Cargar información del doctor para cada ficha
-    from src.features.users.data.repositories import SqlAlchemyUserRepository
-    user_repo = SqlAlchemyUserRepository(session)
-    
-    results = []
-    for ficha in fichas_db:
-        # Obtener nombre del doctor
-        doctor = user_repo.find_by_id(ficha.doctor_id)
-        doctor_name = doctor.full_name if doctor else None
-        
-        # Determinar turno (mañana/tarde) basándose en estimated_time
-        turno = calcular_turno(ficha.estimated_time)
-        
-        # Obtener consultorio del doctor
-        consultorio = doctor.consultorio if doctor else None
-        
-        results.append(FichaMedicaResponse(
-            id=ficha.id,
-            token_number=ficha.token_number,
-            estimated_time=ficha.estimated_time,
-            estado=ficha.estado,
-            doctor_name=doctor_name,
-            hora_atencion=ficha.estimated_time,
-            turno=turno,
-            consultorio=consultorio,
-        ))
-    
-    return results
+    try:
+        token_repo = SqlAlchemyTokenRepository(session)  # noqa: F841
+
+        # Buscar todas las fichas del paciente
+        statement = select(FichaMedicaDB).where(
+            FichaMedicaDB.paciente_id == current_user.id
+        )
+        fichas_db = session.exec(statement).all()
+
+        # Cargar información del doctor para cada ficha
+        from src.features.users.data.repositories import SqlAlchemyUserRepository
+
+        user_repo = SqlAlchemyUserRepository(session)
+
+        results = []
+        for ficha in fichas_db:
+            doctor = user_repo.find_by_id(ficha.doctor_id)
+            doctor_name = doctor.full_name if doctor else None
+            turno = calcular_turno(ficha.estimated_time)
+            consultorio = doctor.consultorio if doctor else None
+
+            results.append(
+                FichaMedicaResponse(
+                    id=ficha.id,
+                    token_number=ficha.token_number,
+                    estimated_time=ficha.estimated_time,
+                    estado=ficha.estado,
+                    doctor_name=doctor_name,
+                    hora_atencion=ficha.estimated_time,
+                    turno=turno,
+                    consultorio=consultorio,
+                )
+            )
+
+        return results
+    finally:
+        session.close()
 
 
 def calcular_turno(estimated_time: Optional[datetime]) -> str:

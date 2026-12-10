@@ -1,9 +1,10 @@
+#src/features/services/presentation/routes.py
 """FastAPI router for Medical Services and Specialties (/api/v1/services)."""
 
 from __future__ import annotations
 
 from datetime import datetime
-from typing import List
+from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict, Field
@@ -28,6 +29,7 @@ from src.features.services.domain.exceptions import (
 )
 from src.features.services.domain.models import ServicioMedico
 from src.features.services.domain.ports import IServiceRepository
+from src.features.users.data.repositories import SqlAlchemyUserRepository
 from src.features.users.domain.models import User
 
 services_router = APIRouter()
@@ -72,6 +74,15 @@ class ServiceResponse(BaseModel):
         )
 
 
+class ServiceDoctorResponse(BaseModel):
+    """Public doctor summary for booking a medical token under a specialty."""
+
+    id: str
+    full_name: str
+    especialidad_id: Optional[str] = None
+    is_active: bool
+
+
 # Dependency Providers
 def get_service_repository(
     session: Session = Depends(get_session),
@@ -107,6 +118,13 @@ def get_update_service_status_use_case(
     return UpdateServiceStatusUseCase(service_repo=service_repo, uow=uow)
 
 
+def get_user_repository(
+    session: Session = Depends(get_session),
+) -> SqlAlchemyUserRepository:
+    """Provide the SQLAlchemy-backed user repository."""
+    return SqlAlchemyUserRepository(session)
+
+
 @services_router.get(
     "",
     response_model=List[ServiceResponse],
@@ -120,6 +138,32 @@ def list_services(
     """List medical services for authenticated mobile and web clients."""
     services = use_case.execute(active_only=active_only)
     return [ServiceResponse.from_domain(service) for service in services]
+
+
+@services_router.get(
+    "/{service_id}/doctors",
+    response_model=List[ServiceDoctorResponse],
+    status_code=status.HTTP_200_OK,
+)
+def list_service_doctors(
+    service_id: str,
+    _current_user: User = Depends(get_current_user),
+    user_repo: SqlAlchemyUserRepository = Depends(get_user_repository),
+) -> List[ServiceDoctorResponse]:
+    """List active doctors for a given service/specialty ID."""
+    doctors = user_repo.list_doctors_by_specialty(
+        specialty_id=service_id,
+        is_active=True,
+    )
+    return [
+        ServiceDoctorResponse(
+            id=str(doc.id),
+            full_name=(doc.full_name or "").strip() or "Doctor",
+            especialidad_id=str(doc.especialidad_id) if doc.especialidad_id else None,
+            is_active=bool(doc.is_active),
+        )
+        for doc in doctors
+    ]
 
 
 @services_router.post(
@@ -175,29 +219,3 @@ def update_service_status(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=str(exc),
         )
-
-
-def get_user_repository(
-    session: Session = Depends(get_session),
-) -> SqlAlchemyUserRepository:
-    """Provide the SQLAlchemy-backed user repository."""
-    return SqlAlchemyUserRepository(session)
-
-
-@services_router.get(
-    "/{service_id}/doctors",
-    response_model=List[User],
-    status_code=status.HTTP_200_OK,
-)
-def list_service_doctors(
-    service_id: str,
-    _current_user: User = Depends(get_current_user),
-    user_repo: SqlAlchemyUserRepository = Depends(get_user_repository),
-) -> List[User]:
-    """List active doctors for a given service/specialty ID.
-    
-    This endpoint is used by the mobile app to show available doctors
-    for a specific medical service/specialty.
-    """
-    doctors = user_repo.list_doctors_by_specialty(specialty_id=service_id, is_active=True)
-    return doctors

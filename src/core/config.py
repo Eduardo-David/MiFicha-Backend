@@ -1,3 +1,4 @@
+#scr/core/config.py
 """Application configuration supporting both Docker/VPS and PaaS environments."""
 
 from __future__ import annotations
@@ -7,6 +8,16 @@ from typing import List, Optional
 from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+
+from pathlib import Path
+from typing import List, Optional
+
+from dotenv import load_dotenv
+from pydantic import Field, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
+load_dotenv(_ENV_FILE, override=False)
 
 class Settings(BaseSettings):
     """Environment-driven settings for MiFicha Backend."""
