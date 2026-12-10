@@ -28,6 +28,7 @@ services:
       WEB_CONCURRENCY: "1"
     volumes:
       - media_data:/data/media
+      - report_models:/media/models
     depends_on:
       db:
         condition: service_healthy
@@ -54,6 +55,7 @@ services:
 
 volumes:
   pgdata:
+  report_models:
   media_data:
   caddy_data:
   caddy_config:

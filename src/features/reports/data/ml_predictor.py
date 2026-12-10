@@ -1,65 +1,174 @@
-"""Local offline scikit-learn/numpy wait-time prediction adapter (CU-12 / B-011)."""
+"""Local wait-time forecasting, with an atomically replaced joblib artifact."""
 
 from __future__ import annotations
 
-import zlib
-from typing import List, Optional
+import os
+from collections import defaultdict
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from statistics import mean
+from tempfile import NamedTemporaryFile
+from threading import Lock
+from typing import Callable
 
-from src.features.reports.domain.models import TokenAnalyticsRow
+from src.features.reports.domain.exceptions import InsufficientTrainingHistoryError
+from src.features.reports.domain.models import (
+    ModelMetrics,
+    ModelTrainingResult,
+    PronosticoTiempoEspera,
+    TokenAnalyticsRow,
+    WaitTimeForecast,
+)
 from src.features.reports.domain.ports import IWaitTimePredictor
 
+MODEL_PATH = "/media/models/wait_time_model.joblib"
+HOSPITAL_TIMEZONE = timezone(timedelta(hours=-4))
+BUSINESS_HOURS = range(8, 19)
+CANCELLED = "CANCELADA_POR_USUARIO"
 
-def _encode_service(service_id: str) -> float:
-    return float(zlib.crc32(service_id.encode("utf-8")) % 100)
+
+def _consultation_minutes(row: TokenAnalyticsRow) -> float | None:
+    if row.estado == "ATENDIDO" and row.called_at and row.completed_at:
+        minutes = (row.completed_at - row.called_at).total_seconds() / 60
+        return minutes if minutes >= 0 else None
+    return None
+
+
+def _training_data(
+    rows: list[TokenAnalyticsRow],
+) -> tuple[list[list[float]], list[float], dict[str | None, float]]:
+    ordered = sorted(rows, key=lambda row: row.created_at)
+    events = []
+    consultation_minutes: dict[str | None, list[float]] = defaultdict(list)
+    for row in ordered:
+        duration = _consultation_minutes(row)
+        if duration is not None:
+            events.append((row.completed_at, row.doctor_id, duration))
+            consultation_minutes[row.doctor_id].append(duration)
+        if row.estado == CANCELLED and row.updated_at is not None:
+            events.append((row.updated_at, None, None))
+    events.sort(key=lambda event: event[0])
+
+    totals: dict[str | None, float] = defaultdict(float)
+    counts: dict[str | None, int] = defaultdict(int)
+    event_index = cancelled = 0
+    features, targets = [], []
+    for issued, row in enumerate(ordered):
+        while event_index < len(events) and events[event_index][0] < row.created_at:
+            _, doctor_id, duration = events[event_index]
+            event_index += 1
+            if duration is None:
+                cancelled += 1
+            else:
+                totals[doctor_id] += duration
+                counts[doctor_id] += 1
+
+        wait = row.wait_time_minutes
+        if wait is None:
+            continue
+        local_time = row.created_at.astimezone(HOSPITAL_TIMEZONE)
+        features.append([
+            row.queue_position,
+            totals[row.doctor_id] / counts[row.doctor_id] if counts[row.doctor_id] else 0.0,
+            local_time.weekday(),
+            min(max(local_time.hour, BUSINESS_HOURS.start), BUSINESS_HOURS.stop - 1),
+            min(cancelled / issued, 1.0) if issued else 0.0,
+        ])
+        targets.append(wait)
+    return features, targets, {doctor: mean(durations) for doctor, durations in consultation_minutes.items()}
 
 
 class SklearnWaitTimePredictor(IWaitTimePredictor):
-    """Fit a local Ridge regression over historical wait times (hour, specialty, day)."""
+    """Train on called tokens and reuse the persisted model across requests."""
 
-    def predict_next_wait_minutes(
+    def __init__(self, model_path: str | Path = MODEL_PATH) -> None:
+        self.model_path = Path(model_path)
+        self._lock = Lock()
+
+    def _fit_and_save(self, rows: list[TokenAnalyticsRow]):
+        import joblib
+        from sklearn.ensemble import RandomForestRegressor
+        from sklearn.metrics import mean_absolute_error, r2_score
+
+        features, targets, doctor_averages = _training_data(rows)
+        if not targets:
+            raise InsufficientTrainingHistoryError("No hay fichas llamadas para entrenar el modelo")
+
+        model = RandomForestRegressor(n_estimators=50, random_state=42)
+        metrics = ModelMetrics(None, None)
+        if len(targets) >= 3:
+            validation_size = max(2, len(targets) // 5)
+            split = len(targets) - validation_size
+            model.fit(features[:split], targets[:split])
+            predicted = model.predict(features[split:]).clip(min=0.0)
+            metrics = ModelMetrics(
+                r2_score=round(float(r2_score(targets[split:], predicted)), 4),
+                mae_minutes=round(float(mean_absolute_error(targets[split:], predicted)), 4),
+            )
+        model.fit(features, targets)
+        artifact = {"model": model, "metrics": metrics, "doctor_averages": doctor_averages}
+        self.model_path.parent.mkdir(parents=True, exist_ok=True)
+        with NamedTemporaryFile(dir=self.model_path.parent, delete=False) as handle:
+            staged = Path(handle.name)
+        try:
+            joblib.dump(artifact, staged)
+            os.replace(staged, self.model_path)
+        finally:
+            staged.unlink(missing_ok=True)
+        return artifact, len(targets)
+
+    def retrain(self, rows: list[TokenAnalyticsRow]) -> ModelTrainingResult:
+        with self._lock:
+            artifact, sample_count = self._fit_and_save(rows)
+            return ModelTrainingResult(
+                self.model_path.as_posix(), sample_count, artifact["metrics"].r2_score,
+                datetime.now(timezone.utc),
+            )
+
+    def forecast(
         self,
-        rows: List[TokenAnalyticsRow],
-        target_hour: Optional[int] = None,
-    ) -> float:
-        called = [row for row in rows if row.wait_time_minutes is not None]
-        if not called:
-            return 0.0
+        rows: list[TokenAnalyticsRow],
+        load_history: Callable[[], list[TokenAnalyticsRow]],
+        reference: datetime,
+    ) -> WaitTimeForecast:
+        import joblib
 
-        if len(called) < 2:
-            return round(float(called[0].wait_time_minutes or 0.0), 2)
+        with self._lock:
+            if self.model_path.is_file():
+                artifact = joblib.load(self.model_path)
+            else:
+                try:
+                    artifact, _ = self._fit_and_save(load_history())
+                except InsufficientTrainingHistoryError:
+                    return WaitTimeForecast(None, ModelMetrics(None, None), [
+                        PronosticoTiempoEspera(position, 0.0) for position in range(1, 6)
+                    ], [])
 
-        # Lazy import keeps FastAPI startup lightweight and reduces idle RAM on 512MB tiers
-        import numpy as np
-        from sklearn.linear_model import Ridge
+        doctor_averages = artifact["doctor_averages"]
+        report_doctors = {row.doctor_id for row in rows}
+        durations = [doctor_averages[doctor] for doctor in report_doctors if doctor in doctor_averages]
+        doctor_avg = mean(durations or doctor_averages.values()) if doctor_averages else 0.0
+        cancellation_rate = sum(row.estado == CANCELLED for row in rows) / len(rows) if rows else 0.0
 
-        waits = np.array([row.wait_time_minutes for row in called], dtype=float)
-        features = np.array(
+        positions = range(1, 6)
+        contexts = [
+            [position, doctor_avg, reference.weekday(), hour, cancellation_rate]
+            for hour in BUSINESS_HOURS for position in positions
+        ]
+        predictions = artifact["model"].predict(contexts).clip(min=0.0)
+        hourly = predictions.reshape(len(BUSINESS_HOURS), len(positions))
+        hourly_means = hourly.mean(axis=1)
+        overall_mean = hourly_means.mean()
+        return WaitTimeForecast(
+            self.model_path.as_posix(),
+            artifact["metrics"],
             [
-                [
-                    float(row.created_at.hour),
-                    _encode_service(row.service_id),
-                    float(row.target_date.weekday()),
-                ]
-                for row in called
+                PronosticoTiempoEspera(position, round(float(prediction), 2))
+                for position, prediction in zip(positions, hourly.mean(axis=0))
             ],
-            dtype=float,
-        )
-        model = Ridge(alpha=1.0)
-        model.fit(features, waits)
-
-        last_row = called[-1]
-        query_hour = float(
-            target_hour if target_hour is not None else last_row.created_at.hour
-        )
-        query_vector = np.array(
             [
-                [
-                    query_hour,
-                    _encode_service(last_row.service_id),
-                    float(last_row.target_date.weekday()),
-                ]
+                f"{hour:02d}:00-{hour + 1:02d}:00"
+                for hour, predicted in zip(BUSINESS_HOURS, hourly_means)
+                if predicted > overall_mean + 0.01
             ],
-            dtype=float,
         )
-        predicted = float(model.predict(query_vector)[0])
-        return round(max(0.0, predicted), 2)

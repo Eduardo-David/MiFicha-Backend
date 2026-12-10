@@ -29,3 +29,7 @@ class UnsupportedExportFormatError(ReportsDomainException):
         message: str = "Formato de exportación no soportado. Solo se admite xlsx",
     ) -> None:
         super().__init__(message)
+
+
+class InsufficientTrainingHistoryError(ReportsDomainException):
+    """There are no called tokens to train on."""

@@ -3,17 +3,16 @@
 from __future__ import annotations
 
 import uuid
-from collections import defaultdict
-from datetime import date
-from typing import Dict, List, Optional
+from datetime import date, datetime, time, timezone
+from typing import Optional
 
 from src.features.reports.domain.exceptions import UnsupportedExportFormatError
 from src.features.reports.domain.models import (
     EstadisticasAtencion,
     EstadisticasEspecialidad,
     IndicadorAusentismo,
+    ModelTrainingResult,
     PrediccionTiempoEspera,
-    TokenAnalyticsRow,
 )
 from src.features.reports.domain.ports import (
     IAnalyticsRepository,
@@ -43,74 +42,49 @@ class GenerateReportsUseCase:
     ) -> EstadisticasAtencion:
         """Compute hospital-wide and per-specialty metrics over [start_date, end_date]."""
         EstadisticasAtencion.validate_date_range(start_date, end_date)
-        rows = self.analytics_repo.fetch_tokens_in_range(
-            start_date=start_date,
-            end_date=end_date,
-            service_id=str(service_id) if service_id is not None else None,
-        )
-
-        total_issued = len(rows)
-        total_attended = sum(1 for r in rows if r.estado == "ATENDIDO")
-        total_absent = sum(1 for r in rows if r.estado == "NO_ATENDIDO")
-        total_cancelled = sum(
-            1 for r in rows if r.estado == "CANCELADA_POR_USUARIO"
-        )
-
+        service_key = str(service_id) if service_id is not None else None
+        totals = self.analytics_repo.fetch_specialty_totals(start_date, end_date, service_key)
         indicators = IndicadorAusentismo.from_counts(
-            total_issued_tokens=total_issued,
-            total_attended=total_attended,
-            total_absent=total_absent,
-            total_cancelled=total_cancelled,
+            total_issued_tokens=sum(item.total_tokens for item in totals),
+            total_attended=sum(item.attended for item in totals),
+            total_absent=sum(item.absent for item in totals),
+            total_cancelled=sum(item.cancelled for item in totals),
         )
-
-        called_waits = [
-            r.wait_time_minutes for r in rows if r.wait_time_minutes is not None
+        called_count = sum(item.called_count for item in totals)
+        avg_wait = sum(item.wait_minutes_sum for item in totals) / called_count if called_count else 0.0
+        forecast = self.predictor.forecast(
+            self.analytics_repo.fetch_tokens_in_range(start_date, end_date, service_key),
+            self.analytics_repo.fetch_training_history,
+            datetime.combine(end_date, time.min, tzinfo=timezone.utc),
+        )
+        specialty_metrics = [
+            EstadisticasEspecialidad(
+                service_id=item.service_id,
+                service_name=item.service_name,
+                total_tokens=item.total_tokens,
+                attended=item.attended,
+                absent=item.absent,
+                cancelled=item.cancelled,
+                avg_wait_time_minutes=item.avg_wait_time_minutes,
+            )
+            for item in sorted(totals, key=lambda item: item.service_name.casefold())
         ]
-        avg_wait = (
-            round(sum(called_waits) / len(called_waits), 2) if called_waits else 0.0
-        )
-        predicted_wait = self.predictor.predict_next_wait_minutes(rows)
-
-        grouped: Dict[tuple[str, str], List[TokenAnalyticsRow]] = defaultdict(list)
-        for row in rows:
-            grouped[(row.service_id, row.service_name)].append(row)
-
-        specialty_metrics: List[EstadisticasEspecialidad] = []
-        for (svc_id, svc_name), svc_rows in sorted(
-            grouped.items(),
-            key=lambda item: item[0][1].casefold(),
-        ):
-            svc_waits = [
-                r.wait_time_minutes for r in svc_rows if r.wait_time_minutes is not None
-            ]
-            svc_avg_wait = (
-                round(sum(svc_waits) / len(svc_waits), 2) if svc_waits else 0.0
-            )
-            specialty_metrics.append(
-                EstadisticasEspecialidad(
-                    service_id=svc_id,
-                    service_name=svc_name,
-                    total_tokens=len(svc_rows),
-                    attended=sum(1 for r in svc_rows if r.estado == "ATENDIDO"),
-                    absent=sum(1 for r in svc_rows if r.estado == "NO_ATENDIDO"),
-                    cancelled=sum(
-                        1 for r in svc_rows if r.estado == "CANCELADA_POR_USUARIO"
-                    ),
-                    avg_wait_time_minutes=svc_avg_wait,
-                )
-            )
 
         return EstadisticasAtencion(
             start_date=start_date,
             end_date=end_date,
             indicators=indicators,
             wait_prediction=PrediccionTiempoEspera(
-                avg_wait_time_minutes=avg_wait,
-                ml_predicted_wait_time_minutes=predicted_wait,
-                called_sample_size=len(called_waits),
+                avg_wait_time_minutes=round(avg_wait, 2),
+                ml_predicted_wait_time_minutes=forecast.predicted_wait_times_by_position[0].predicted_minutes,
+                called_sample_size=called_count,
+                ai_forecast=forecast,
             ),
             metrics_by_specialty=specialty_metrics,
         )
+
+    def retrain_model(self) -> ModelTrainingResult:
+        return self.predictor.retrain(self.analytics_repo.fetch_training_history())
 
     def export_excel(
         self,

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import date
+from datetime import date, datetime
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
@@ -18,7 +18,9 @@ from src.features.reports.application.generate_reports_use_case import (
 from src.features.reports.data.analytics_repository import SqlAlchemyAnalyticsRepository
 from src.features.reports.data.excel_generator import OpenpyxlReportExporter
 from src.features.reports.data.ml_predictor import SklearnWaitTimePredictor
+from src.features.reports.domain.models import WaitTimeForecast
 from src.features.reports.domain.exceptions import (
+    InsufficientTrainingHistoryError,
     InvalidDateRangeError,
     UnsupportedExportFormatError,
 )
@@ -32,7 +34,7 @@ from src.features.users.domain.models import User
 admin_reports_router = APIRouter()
 require_admin_reports = require_roles(
     "admin",
-    detail="No tiene privilegios de Administrador para consultar reportes gerenciales",
+    detail="No tiene privilegios de Administrador para acceder a reportes",
 )
 _wait_predictor = SklearnWaitTimePredictor()
 _excel_exporter = OpenpyxlReportExporter()
@@ -68,6 +70,8 @@ class ManagementReportSummaryResponse(BaseModel):
     attendance_rate_percentage: float
     absenteeism_rate_percentage: float
     cancellation_rate_percentage: float
+    avg_historical_wait_time_minutes: float
+    ai_forecast: WaitTimeForecast
     avg_wait_time_minutes: float
     ml_predicted_wait_time_minutes: float
     metrics_by_specialty: List[SpecialtyMetricSchema]
@@ -136,6 +140,8 @@ def get_management_report_summary(
         attendance_rate_percentage=stats.indicators.attendance_rate_percentage,
         absenteeism_rate_percentage=stats.indicators.absenteeism_rate_percentage,
         cancellation_rate_percentage=stats.indicators.cancellation_rate_percentage,
+        avg_historical_wait_time_minutes=stats.wait_prediction.avg_wait_time_minutes,
+        ai_forecast=stats.wait_prediction.ai_forecast,
         avg_wait_time_minutes=stats.wait_prediction.avg_wait_time_minutes,
         ml_predicted_wait_time_minutes=stats.wait_prediction.ml_predicted_wait_time_minutes,
         metrics_by_specialty=[
@@ -150,6 +156,32 @@ def get_management_report_summary(
             )
             for item in stats.metrics_by_specialty
         ],
+    )
+
+
+class ModelRetrainingResponse(BaseModel):
+    message: str
+    model_path: str
+    training_samples: int
+    r2_score: Optional[float]
+    retrained_at: datetime
+
+
+@admin_reports_router.post("/retrain-model", response_model=ModelRetrainingResponse)
+def retrain_wait_time_model(
+    _admin: User = Depends(require_admin_reports),
+    use_case: GenerateReportsUseCase = Depends(get_generate_reports_use_case),
+) -> ModelRetrainingResponse:
+    try:
+        result = use_case.retrain_model()
+    except InsufficientTrainingHistoryError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return ModelRetrainingResponse(
+        message="Modelo predictivo de tiempos de espera reentrenado y guardado exitosamente.",
+        model_path=result.model_path,
+        training_samples=result.training_samples,
+        r2_score=result.r2_score,
+        retrained_at=result.retrained_at,
     )
 
 
@@ -184,7 +216,7 @@ def export_management_report(
             detail=str(exc),
         )
 
-    filename = f"management_report_{start_date.isoformat()}_{end_date.isoformat()}.xlsx"
+    filename = f"report_{start_date.isoformat()}_{end_date.isoformat()}.xlsx"
     return Response(
         content=content,
         media_type=(

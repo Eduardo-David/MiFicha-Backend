@@ -10,10 +10,16 @@ from typing import Dict, List, Optional
 import pytest
 from fastapi.testclient import TestClient
 from openpyxl import load_workbook
+from sqlmodel import Session, create_engine
 
+from src.features.appointments.data.models import FichaMedicaDB
+from src.features.reports.data.analytics_repository import SqlAlchemyAnalyticsRepository
+from src.features.services.data.models import ServicioMedicoDB
+
+from src.features.reports.data.ml_predictor import SklearnWaitTimePredictor
 from src.features.reports.domain.models import TokenAnalyticsRow
 from src.features.reports.domain.ports import IAnalyticsRepository
-from src.features.reports.presentation.routes import get_analytics_repository
+from src.features.reports.presentation.routes import get_analytics_repository, get_wait_time_predictor
 from src.features.users.data.auth.jwt_service import PyJWTTokenService
 from src.features.users.domain.models import User
 from src.features.users.domain.ports import IUserRepository
@@ -57,13 +63,18 @@ class _AnalyticsRepo(IAnalyticsRepository):
 
 
 @pytest.fixture()
-def env():
+def env(tmp_path):
     user_repo = _UserRepo()
     analytics_repo = _AnalyticsRepo()
     app.dependency_overrides[get_user_repository] = lambda: user_repo
     app.dependency_overrides[get_analytics_repository] = lambda: analytics_repo
 
+    model_path = tmp_path / "models" / "wait_time_model.joblib"
+    predictor = SklearnWaitTimePredictor(model_path)
+    app.dependency_overrides[get_wait_time_predictor] = lambda: predictor
+
     yield {
+        "model_path": model_path,
         "client": TestClient(app),
         "jwt": PyJWTTokenService(),
         "user_repo": user_repo,
@@ -103,6 +114,13 @@ def test_bdd1_and_bdd2_summary_report_and_uncalled_null_guard(env):
     assert body["total_cancelled"] == 1
     assert body["attendance_rate_percentage"] == 40.0
     assert body["avg_wait_time_minutes"] == 15.0
+    assert body["avg_historical_wait_time_minutes"] == 15.0
+    assert env["model_path"].is_file()
+    forecast = body["ai_forecast"]
+    assert forecast["model_loaded_from"] == env["model_path"].as_posix()
+    assert len(forecast["predicted_wait_times_by_position"]) == 5
+    assert isinstance(forecast["predicted_bottleneck_hours"], list)
+    assert forecast["model_metrics"]["mae_minutes"] is not None
     assert body["ml_predicted_wait_time_minutes"] >= 0.0
     assert len(body["metrics_by_specialty"]) == 1
 
@@ -147,8 +165,72 @@ def test_bdd3_export_excel_binary_and_bdd4_bdd5_validations_and_rbac(env):
         exp_resp.headers["content-type"]
         == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     )
-    assert "management_report_2026-11-01_2026-12-01.xlsx" in exp_resp.headers["content-disposition"]
+    assert exp_resp.headers["content-disposition"] == (
+        "attachment; filename=report_2026-11-01_2026-12-01.xlsx"
+    )
 
     wb = load_workbook(io.BytesIO(exp_resp.content))
     ws = wb["Reporte Gerencial"]
     assert ws["A1"].value.startswith("MiFicha Hospital")
+
+
+def test_retraining_replaces_model_and_rejects_non_admins(env):
+    admin = _seed_user(env["user_repo"], env["jwt"], "admin", "admin@hospital.com")
+    patient = _seed_user(env["user_repo"], env["jwt"], "patient", "pat@test.com")
+    endpoint = "/api/v1/admin/reports/retrain-model"
+    denied = env["client"].post(endpoint, headers=patient)
+    assert denied.status_code == 403
+    assert denied.json()["detail"] == "No tiene privilegios de Administrador para acceder a reportes"
+    assert env["client"].post(endpoint, headers=admin).status_code == 422
+
+    created = datetime(2026, 10, 1, 13, tzinfo=timezone.utc)
+    for wait in (10, 20):
+        env["analytics_repo"].rows.append(
+            TokenAnalyticsRow(
+                "service", "Pediatria", created.date(), "ATENDIDO",
+                created, created + timedelta(minutes=wait),
+            )
+        )
+        response = env["client"].post(endpoint, headers=admin)
+        assert response.status_code == 200
+        assert response.json()["training_samples"] == len(env["analytics_repo"].rows)
+        assert response.json()["model_path"] == env["model_path"].as_posix()
+        artifact_bytes = env["model_path"].read_bytes()
+        if wait == 10:
+            original = artifact_bytes
+        else:
+            assert artifact_bytes != original
+
+
+def test_sql_repository_filters_by_issue_date_and_includes_all_statuses():
+    engine = create_engine("sqlite://")
+    ServicioMedicoDB.__table__.create(engine)
+    FichaMedicaDB.__table__.create(engine)
+    issued = datetime(2026, 11, 1, 23, 59, tzinfo=timezone.utc)
+    service = ServicioMedicoDB(nombre="Pediatria", descripcion="Consulta", requisitos="Ninguno")
+    other = ServicioMedicoDB(nombre="Cardiologia", descripcion="Consulta", requisitos="Ninguno")
+    doctor_id = uuid.uuid4()
+    patient_id = uuid.uuid4()
+    with Session(engine) as session:
+        session.add_all([service, other])
+        session.add_all([
+            FichaMedicaDB(
+                service_id=service_id, paciente_id=patient_id, doctor_id=doctor_id,
+                target_date=date(2026, 11, 5), token_number=number, estado=state,
+                created_at=created, estimated_time=issued, called_at=called,
+            )
+            for service_id, number, state, created, called in [
+                (service.id, 1, "ATENDIDO", issued, issued + timedelta(minutes=12)),
+                (service.id, 2, "ATENDIENDO", issued, issued + timedelta(minutes=18)),
+                (service.id, 3, "EN_ESPERA", issued, None),
+                (service.id, 4, "CANCELADA_POR_USUARIO", issued, None),
+                (service.id, 5, "NO_ATENDIDO", issued + timedelta(minutes=1), None),
+                (other.id, 1, "EN_ESPERA", issued, None),
+            ]
+        ])
+        session.commit()
+        repo = SqlAlchemyAnalyticsRepository(session)
+        rows = repo.fetch_tokens_in_range(issued.date(), issued.date(), service.id)
+        assert {row.queue_position for row in rows} == {1, 2, 3, 4}
+        assert sorted(row.wait_time_minutes for row in rows if row.called_at) == [12.0, 18.0]
+        assert len(repo.fetch_training_history()) == 6

@@ -59,11 +59,11 @@ def _build_sample_rows() -> List[TokenAnalyticsRow]:
     ]
 
 
-def test_summary_kpis_null_guard_ml_forecast_and_specialty_breakdown():
+def test_summary_kpis_null_guard_ml_forecast_and_specialty_breakdown(tmp_path):
     rows = _build_sample_rows()
     uc = GenerateReportsUseCase(
         analytics_repo=_MemAnalyticsRepo(rows),
-        predictor=SklearnWaitTimePredictor(),
+        predictor=SklearnWaitTimePredictor(tmp_path / "wait_time_model.joblib"),
         exporter=OpenpyxlReportExporter(),
     )
 
@@ -87,13 +87,13 @@ def test_summary_kpis_null_guard_ml_forecast_and_specialty_breakdown():
     assert stats.metrics_by_specialty[1].avg_wait_time_minutes == 15.0
 
 
-def test_uncalled_only_dataset_avoids_zero_division_and_validates_dates():
+def test_uncalled_only_dataset_avoids_zero_division_and_validates_dates(tmp_path):
     uncalled_only = [
         TokenAnalyticsRow(str(uuid.uuid4()), "Dermatología", date(2026, 11, 5), "EN_ESPERA", datetime(2026, 11, 5, 9, 0, tzinfo=timezone.utc), None)
     ]
     uc = GenerateReportsUseCase(
         analytics_repo=_MemAnalyticsRepo(uncalled_only),
-        predictor=SklearnWaitTimePredictor(),
+        predictor=SklearnWaitTimePredictor(tmp_path / "wait_time_model.joblib"),
         exporter=OpenpyxlReportExporter(),
     )
 
@@ -109,10 +109,10 @@ def test_uncalled_only_dataset_avoids_zero_division_and_validates_dates():
         uc.export_excel(date(2026, 11, 1), date(2026, 11, 30), fmt="csv")
 
 
-def test_openpyxl_exporter_generates_valid_styled_workbook():
+def test_openpyxl_exporter_generates_valid_styled_workbook(tmp_path):
     uc = GenerateReportsUseCase(
         analytics_repo=_MemAnalyticsRepo(_build_sample_rows()),
-        predictor=SklearnWaitTimePredictor(),
+        predictor=SklearnWaitTimePredictor(tmp_path / "wait_time_model.joblib"),
         exporter=OpenpyxlReportExporter(),
     )
     xlsx_bytes = uc.export_excel(date(2026, 11, 1), date(2026, 12, 1))
@@ -123,3 +123,21 @@ def test_openpyxl_exporter_generates_valid_styled_workbook():
     assert "Total Fichas Emitidas" in values
     assert "Cardiología" in values
     assert "Pediatría" in values
+
+
+def test_forecast_loads_existing_artifact_without_reading_history(tmp_path):
+    rows = _build_sample_rows()
+    model_path = tmp_path / "models" / "wait_time_model.joblib"
+    reference = rows[-1].created_at
+
+    trained = SklearnWaitTimePredictor(model_path).forecast(rows, lambda: rows, reference)
+    assert model_path.is_file()
+    assert trained.model_metrics.mae_minutes is not None
+
+    def unexpected_history_read():
+        pytest.fail("A persisted model must not trigger cold-start training")
+
+    loaded = SklearnWaitTimePredictor(model_path).forecast(rows, unexpected_history_read, reference)
+    assert loaded == trained
+    assert [item.queue_position for item in loaded.predicted_wait_times_by_position] == list(range(1, 6))
+    assert all(item.predicted_minutes >= 0 for item in loaded.predicted_wait_times_by_position)

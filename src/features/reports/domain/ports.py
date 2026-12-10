@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import abc
-from datetime import date
-from typing import List, Optional
+from collections import defaultdict
+from datetime import date, datetime
+from typing import Callable, List, Optional
 
-from .models import EstadisticasAtencion, TokenAnalyticsRow
+from .models import (
+    EstadisticasAtencion, ModelTrainingResult, SpecialtyTotals, TokenAnalyticsRow, WaitTimeForecast,
+)
 
 
 class IAnalyticsRepository(abc.ABC):
@@ -23,16 +26,45 @@ class IAnalyticsRepository(abc.ABC):
         raise NotImplementedError
 
 
+    def fetch_specialty_totals(
+        self, start_date: date, end_date: date, service_id: Optional[str] = None,
+    ) -> List[SpecialtyTotals]:
+        """Aggregate the token projection for repositories without SQL."""
+        groups = defaultdict(list)
+        for row in self.fetch_tokens_in_range(start_date, end_date, service_id):
+            groups[row.service_id, row.service_name].append(row)
+
+        totals = []
+        for (key, name), rows in groups.items():
+            waits = [wait for row in rows if (wait := row.wait_time_minutes) is not None]
+            totals.append(SpecialtyTotals(
+                key, name, len(rows),
+                sum(row.estado == "ATENDIDO" for row in rows),
+                sum(row.estado == "NO_ATENDIDO" for row in rows),
+                sum(row.estado == "CANCELADA_POR_USUARIO" for row in rows),
+                len(waits), sum(waits),
+            ))
+        return totals
+
+    def fetch_training_history(self) -> List[TokenAnalyticsRow]:
+        """Return all available history independently of the report filters."""
+        return self.fetch_tokens_in_range(date.min, date.max)
+
+
 class IWaitTimePredictor(abc.ABC):
     """Port for local ML wait-time prediction."""
 
     @abc.abstractmethod
-    def predict_next_wait_minutes(
+    def forecast(
         self,
         rows: List[TokenAnalyticsRow],
-        target_hour: Optional[int] = None,
-    ) -> float:
-        """Fit local regression on called tokens and forecast next wait duration."""
+        load_history: Callable[[], List[TokenAnalyticsRow]],
+        reference: datetime,
+    ) -> WaitTimeForecast:
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def retrain(self, rows: List[TokenAnalyticsRow]) -> ModelTrainingResult:
         raise NotImplementedError
 
 

@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from typing import List, Optional
 
+from sqlalchemy import extract, func
 from sqlmodel import Session, select
 
 from src.features.appointments.data.models import FichaMedicaDB
-from src.features.reports.domain.models import TokenAnalyticsRow
+from src.features.reports.domain.models import SpecialtyTotals, TokenAnalyticsRow
 from src.features.reports.domain.ports import IAnalyticsRepository
 from src.features.services.data.models import ServicioMedicoDB
 
@@ -25,11 +26,57 @@ class SqlAlchemyAnalyticsRepository(IAnalyticsRepository):
     def __init__(self, session: Session) -> None:
         self.session = session
 
+    def fetch_training_history(self) -> List[TokenAnalyticsRow]:
+        return self._fetch_tokens()
+
     def fetch_tokens_in_range(
         self,
         start_date: date,
         end_date: date,
         service_id: Optional[str] = None,
+    ) -> List[TokenAnalyticsRow]:
+        return self._fetch_tokens(*self._period_filters(start_date, end_date, service_id))
+
+    def fetch_specialty_totals(
+        self, start_date: date, end_date: date, service_id: Optional[str] = None,
+    ) -> List[SpecialtyTotals]:
+        token = FichaMedicaDB
+        service = ServicioMedicoDB
+        waits = extract("epoch", token.called_at - token.created_at) / 60.0
+        stmt = (
+            select(
+                token.service_id,
+                service.nombre,
+                func.count(),
+                func.count().filter(token.estado == "ATENDIDO"),
+                func.count().filter(token.estado == "NO_ATENDIDO"),
+                func.count().filter(token.estado == "CANCELADA_POR_USUARIO"),
+                func.count(token.called_at),
+                func.coalesce(func.sum(waits), 0),
+            )
+            .join(service, token.service_id == service.id)
+            .where(*self._period_filters(start_date, end_date, service_id))
+            .group_by(token.service_id, service.nombre)
+        )
+        return [
+            SpecialtyTotals(*row[:-1], float(row[-1]))
+            for row in self.session.exec(stmt)
+        ]
+
+    @staticmethod
+    def _period_filters(start_date: date, end_date: date, service_id: Optional[str]):
+        filters = [FichaMedicaDB.created_at >= datetime.combine(start_date, time.min, tzinfo=timezone.utc)]
+        if end_date < date.max:
+            filters.append(
+                FichaMedicaDB.created_at < datetime.combine(end_date + timedelta(days=1), time.min, tzinfo=timezone.utc)
+            )
+        if service_id is not None:
+            filters.append(FichaMedicaDB.service_id == service_id)
+        return filters
+
+    def _fetch_tokens(
+        self,
+        *filters,
     ) -> List[TokenAnalyticsRow]:
         stmt = (
             select(
@@ -39,16 +86,15 @@ class SqlAlchemyAnalyticsRepository(IAnalyticsRepository):
                 FichaMedicaDB.estado,
                 FichaMedicaDB.created_at,
                 FichaMedicaDB.called_at,
+                FichaMedicaDB.token_number,
+                FichaMedicaDB.doctor_id,
+                FichaMedicaDB.completed_at,
+                FichaMedicaDB.updated_at,
             )
             .join(ServicioMedicoDB, FichaMedicaDB.service_id == ServicioMedicoDB.id)
-            .where(
-                FichaMedicaDB.target_date >= start_date,
-                FichaMedicaDB.target_date <= end_date,
-            )
-            .order_by(FichaMedicaDB.target_date.asc(), FichaMedicaDB.created_at.asc())
+            .where(*filters)
+            .order_by(FichaMedicaDB.created_at, FichaMedicaDB.id)
         )
-        if service_id is not None:
-            stmt = stmt.where(FichaMedicaDB.service_id == service_id)
 
         rows = self.session.exec(stmt).all()
         return [
@@ -59,6 +105,10 @@ class SqlAlchemyAnalyticsRepository(IAnalyticsRepository):
                 estado=row[3],
                 created_at=_as_utc(row[4]),
                 called_at=_as_utc(row[5]) if row[5] is not None else None,
+                queue_position=row[6],
+                doctor_id=str(row[7]),
+                completed_at=_as_utc(row[8]) if row[8] is not None else None,
+                updated_at=_as_utc(row[9]),
             )
             for row in rows
         ]
