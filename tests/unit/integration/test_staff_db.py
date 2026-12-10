@@ -92,6 +92,7 @@ def test_staff_doctor_lifecycle_in_postgres(session: Session) -> None:
         email="carlos.postgres@mificha.com",
         role="doctor",
         especialidad_id=specialty_id,
+        consultorio="  Consultorio 3  ",
     )
 
     assert created.persona_id is None
@@ -113,5 +114,6 @@ def test_staff_doctor_lifecycle_in_postgres(session: Session) -> None:
 
     persisted = user_repo.find_by_id(created.id)
     assert persisted is not None
+    assert persisted.consultorio == "Consultorio 3"
     assert persisted.is_active is False
     assert ListStaffAccountsUseCase(user_repo).execute(role="doctor", is_active=True) == []

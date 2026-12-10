@@ -67,6 +67,7 @@ class SqlAlchemyUserRepository(IUserRepository, IStaffRepository):
             is_active=db_user.is_active,
             must_change_password=db_user.must_change_password,
             email_status=db_user.email_status,
+            consultorio=db_user.consultorio,
         )
 
     def save(self, user: DomainUser) -> None:
@@ -90,6 +91,7 @@ class SqlAlchemyUserRepository(IUserRepository, IStaffRepository):
                 is_active=user.is_active,
                 must_change_password=user.must_change_password,
                 email_status=user.email_status,
+                consultorio=user.consultorio,
             )
             self.session.add(db_user)
         else:
@@ -102,6 +104,7 @@ class SqlAlchemyUserRepository(IUserRepository, IStaffRepository):
             db_user.is_active = user.is_active
             db_user.must_change_password = user.must_change_password
             db_user.email_status = user.email_status
+            db_user.consultorio = user.consultorio
         self.session.flush()
 
     def find_by_id(self, user_id: uuid.UUID) -> Optional[DomainUser]:

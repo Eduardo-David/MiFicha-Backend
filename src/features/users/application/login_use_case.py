@@ -31,7 +31,7 @@ class LoginUseCase:
         self.token_service = token_service
 
     def authenticate(self, email: str, password: str) -> Dict[str, Any]:
-        """Authenticate credentials and return token payload with password-change flag."""
+        """Authenticate credentials and return the token, role, and password-change flag."""
         user = self.user_repo.find_by_email(email)
 
         if user is None:
@@ -45,11 +45,14 @@ class LoginUseCase:
         if not user.is_active:
             raise InvalidCredentialsException()
 
-        access_token = self.token_service.create_access_token({"sub": str(user.id)})
+        access_token = self.token_service.create_access_token(
+            {"sub": str(user.id), "role": user.role}
+        )
         return {
             "access_token": access_token,
             "token_type": "bearer",
             "must_change_password": user.must_change_password,
+            "role": user.role,
         }
 
     def execute(self, email: str, password: str) -> str:

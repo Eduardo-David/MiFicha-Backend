@@ -38,7 +38,7 @@ class InMemoryUserRepository(IUserRepository):
 
 
 @pytest.fixture
-def user_repo():
+def user_repo(request):
     """Fixture providing an isolated user repository with a registered test user."""
     repo = InMemoryUserRepository()
     hasher = BcryptPasswordHasher()
@@ -49,7 +49,7 @@ def user_repo():
         persona_id=uuid.uuid4(),
         email="patient@mificha.com",
         password_hash=hashed_password,
-        role="patient",
+        role=getattr(request, "param", "patient"),
     )
     repo.save(test_user)
     return repo
@@ -64,6 +64,7 @@ def client(user_repo):
     app.dependency_overrides.clear()
 
 
+@pytest.mark.parametrize("user_repo", ["patient", "admin", "doctor"], indirect=True)
 def test_successful_login(client, user_repo):
     """Scenario: Successful login with valid credentials (BDD Scenario 1)."""
     response = client.post(
@@ -81,7 +82,10 @@ def test_successful_login(client, user_repo):
     payload = token_service.verify_token(data["access_token"])
 
     test_user = user_repo.find_by_email("patient@mificha.com")
+    assert data["role"] == test_user.role
+    assert data["must_change_password"] == test_user.must_change_password
     assert payload["sub"] == str(test_user.id)
+    assert payload["role"] == test_user.role
     assert "exp" in payload
 
     # Verify token expires in ~15 minutes (within a reasonable window)

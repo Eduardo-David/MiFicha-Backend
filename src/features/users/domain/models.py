@@ -234,7 +234,7 @@ class UsuarioPersonal:
                 field="email",
             )
 
-        self.consultorio = self.consultorio.strip() if self.consultorio else "Por definir"
+        self.consultorio = (self.consultorio or "").strip() or "Por definir"
 
         if self.role not in {RolPersonal.DOCTOR.value, RolPersonal.ADMIN.value}:
             raise ValidationError(

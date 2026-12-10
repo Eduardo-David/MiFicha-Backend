@@ -59,7 +59,7 @@ class StaffCreateRequest(BaseModel):
     email: EmailStr
     role: RolPersonal
     especialidad_id: Optional[uuid.UUID] = None
-    consultorio: str = Field(default="Por definir", max_length=120)
+    consultorio: str = Field(default="Por definir", max_length=64)
 
 
 class StaffCreateResponse(BaseModel):
