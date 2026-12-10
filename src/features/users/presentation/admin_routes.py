@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import uuid
 from typing import List, Optional
 
@@ -21,6 +22,7 @@ from src.features.users.application.manage_staff_use_cases import (
 )
 from src.features.users.application.ports import IUnitOfWork
 from src.features.users.data.email_notifier import MockEmailService
+from src.features.users.data.smtp_email_service import SmtpEmailService
 from src.features.users.data.repositories import SqlAlchemyUserRepository
 from src.features.users.domain.exceptions import (
     CorreoDuplicadoError,
@@ -129,7 +131,27 @@ def get_staff_repository(
 
 
 def get_email_service() -> IEmailService:
-    """Provide the credential email delivery adapter."""
+    """Provide the credential email delivery adapter.
+
+    Intenta usar SMTP si están configuradas las credenciales en el entorno;
+    de lo contrario, cae back a MockEmailService para desarrollo y pruebas.
+    """
+    smtp_host = os.getenv("SMTP_HOST")
+    smtp_port = int(os.getenv("SMTP_PORT", "587"))
+    smtp_user = os.getenv("SMTP_USER", "")
+    smtp_password = os.getenv("SMTP_PASSWORD", "")
+    use_tls = os.getenv("EMAIL_USE_TLS", "true").lower() == "true"
+
+    if smtp_host and smtp_user:
+        return SmtpEmailService(
+            smtp_host=smtp_host,
+            smtp_port=smtp_port,
+            smtp_user=smtp_user,
+            smtp_password=smtp_password,
+            use_tls=use_tls,
+        )
+
+    # Fallback a MockEmailService (con should_succeed=True por defecto)
     return MockEmailService()
 
 
