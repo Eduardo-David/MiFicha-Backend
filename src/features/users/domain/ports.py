@@ -112,6 +112,10 @@ class IUserRepository(abc.ABC):
         """
         raise NotImplementedError
 
+    def lock_by_id(self, user_id: uuid.UUID) -> Optional[User]:
+        """Read a user for mutation within the current transaction."""
+        return self.find_by_id(user_id)
+
     @abc.abstractmethod
     def find_by_email(self, email: str) -> Optional[User]:
         """Find a User by email address.

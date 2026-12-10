@@ -17,6 +17,7 @@ from src.features.services.presentation.routes import services_router
 from src.features.services.presentation.schedules_routes import doctors_router, schedules_router
 from src.features.users.presentation.admin_routes import admin_users_router
 from src.features.users.presentation.routes import auth_router, users_router
+from src.features.users.presentation.staff_profile_routes import staff_profile_router
 
 app = FastAPI(title=settings.PROJECT_NAME)
 
@@ -53,6 +54,7 @@ if settings.STORAGE_BACKEND.strip().lower() == "local":
     app.mount("/media", StaticFiles(directory=str(media_root)), name="media")
 
 
+app.include_router(staff_profile_router, prefix=settings.API_V1_STR, tags=["staff-profile"])
 app.include_router(auth_router, prefix=f"{settings.API_V1_STR}/auth", tags=["auth"])
 app.include_router(
     users_router, prefix=f"{settings.API_V1_STR}/usuarios", tags=["usuarios"]

@@ -59,10 +59,10 @@ class Persona:
     id: uuid.UUID = field(default_factory=_generate_uuid)
     first_name: str = ""
     last_name: str = ""
-    identity_card: str = ""
+    identity_card: Optional[str] = ""
     birth_date: Optional[date] = None
     email: Optional[str] = None
-    phone: str = ""
+    phone: Optional[str] = ""
 
     def __post_init__(self) -> None:
         """Validate all invariants on construction."""
@@ -71,6 +71,8 @@ class Persona:
         self._validate_phone()
 
     def _validate_identity_card(self) -> None:
+        if self.identity_card is None:
+            return
         if not self.identity_card:
             raise ValidationError("identity_card cannot be empty", field="identity_card")
         if not _IDENTITY_CARD_REGEX.match(self.identity_card):
@@ -92,6 +94,8 @@ class Persona:
             )
 
     def _validate_phone(self) -> None:
+        if self.phone is None:
+            return
         if not self.phone:
             raise ValidationError("phone cannot be empty", field="phone")
         if not _PHONE_REGEX.match(self.phone):

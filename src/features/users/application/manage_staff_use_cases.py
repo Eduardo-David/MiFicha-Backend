@@ -5,9 +5,10 @@ from __future__ import annotations
 import secrets
 import string
 import uuid
+from dataclasses import replace
 from typing import List, Optional
 
-from src.features.services.domain.ports import IServiceRepository
+from src.features.services.domain.ports import IScheduleRepository, IServiceRepository
 from src.features.users.application.ports import IUnitOfWork
 from src.features.users.domain.exceptions import (
     CorreoDuplicadoError,
@@ -217,3 +218,40 @@ class ResendStaffCredentialsUseCase:
             uow=self.uow,
         )
         return user
+
+
+class UpdateDoctorAssignmentUseCase:
+    """Update an assignment and keep its recurring schedule blocks associated."""
+
+    def __init__(
+        self, uow: IUnitOfWork, user_repo: IUserRepository, service_repo: IServiceRepository,
+        schedule_repo: IScheduleRepository,
+    ) -> None:
+        self.uow = uow
+        self.user_repo = user_repo
+        self.service_repo = service_repo
+        self.schedule_repo = schedule_repo
+
+    def execute(
+        self, doctor_id: uuid.UUID, especialidad_id: Optional[str], consultorio: Optional[str],
+    ) -> User:
+        with self.uow:
+            doctor = self.user_repo.lock_by_id(doctor_id)
+            if doctor is None or doctor.role != RolPersonal.DOCTOR.value:
+                raise StaffNotFoundError()
+
+            if especialidad_id is not None and especialidad_id != doctor.especialidad_id:
+                service = self.service_repo.find_by_id(especialidad_id)
+                if service is None or not service.is_active:
+                    raise EspecialidadRequeridaError()
+                blocks = self.schedule_repo.get_by_doctor(doctor_id)
+                self.schedule_repo.save_many([
+                    replace(block, service_id=especialidad_id)
+                    for block in blocks if block.service_id != especialidad_id
+                ])
+                doctor.especialidad_id = especialidad_id
+            if consultorio is not None:
+                doctor.consultorio = consultorio
+            self.user_repo.save(doctor)
+            self.uow.commit()
+        return doctor

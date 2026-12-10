@@ -95,6 +95,7 @@ class SqlAlchemyUserRepository(IUserRepository, IStaffRepository):
             )
             self.session.add(db_user)
         else:
+            db_user.persona_id = user.persona_id
             db_user.email = user.email
             db_user.password_hash = user.password_hash
             db_user.role = user.role
@@ -114,6 +115,15 @@ class SqlAlchemyUserRepository(IUserRepository, IStaffRepository):
         if db_user is None:
             return None
         return self._to_domain(db_user)
+
+    def lock_by_id(self, user_id: uuid.UUID) -> Optional[DomainUser]:
+        statement = (
+            select(DbUser).where(DbUser.id == user_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        row = self.session.exec(statement).first()
+        return self._to_domain(row) if row is not None else None
 
     def find_by_email(self, email: str) -> Optional[DomainUser]:
         """Find a user by email address."""
@@ -203,7 +213,7 @@ class SqlAlchemyPersonaRepository(IPersonaRepository):
             last_name=db_persona.last_name,
             identity_card=db_persona.identity_card,
             email=None, 
-            phone=db_persona.phone or "",
+            phone=db_persona.phone,
         )
         domain.birth_date = db_persona.birth_date
         return domain
@@ -219,7 +229,7 @@ class SqlAlchemyPersonaRepository(IPersonaRepository):
             last_name=db_persona.last_name,
             identity_card=db_persona.identity_card,
             email=None,
-            phone=db_persona.phone or "",
+            phone=db_persona.phone,
         )
         domain.birth_date = db_persona.birth_date
         return domain

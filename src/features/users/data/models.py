@@ -10,8 +10,8 @@ class Persona(SQLModel, table=True):
     id: UUID = Field(default_factory=uuid4, primary_key=True)
     first_name: str = Field(nullable=False)
     last_name: str = Field(nullable=False)
-    identity_card: str = Field(nullable=False, unique=True, index=True)
-    birth_date: date = Field(nullable=False)
+    identity_card: Optional[str] = Field(default=None, nullable=True, unique=True, index=True)
+    birth_date: Optional[date] = Field(default=None, nullable=True)
     phone: Optional[str] = None
     
     # Sin from __future__ import annotations, las forward refs se evalúan

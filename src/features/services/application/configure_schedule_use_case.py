@@ -62,11 +62,17 @@ class ConfigureScheduleUseCase:
         if service is None or not service.is_active:
             raise ServiceNotFoundError()
 
-        doctor = self.user_repo.find_by_id(doctor_id)
+        doctor = self.user_repo.lock_by_id(doctor_id)
         if doctor is None or doctor.role != "doctor" or not doctor.is_active:
             raise ServiceValidationError(
                 "Médico no encontrado o inactivo",
                 field="doctor_id",
+            )
+
+        if doctor.especialidad_id and doctor.especialidad_id != service_id_str:
+            raise ServiceValidationError(
+                "El servicio debe coincidir con la especialidad asignada al médico",
+                field="service_id",
             )
 
         new_schedules: List[HorarioAtencion] = []

@@ -191,6 +191,7 @@ class SqlAlchemyScheduleRepository(IScheduleRepository):
                     )
                 )
             else:
+                existing.service_id = block.service_id
                 existing.start_time = block.start_time
                 existing.end_time = block.end_time
                 existing.max_tokens = block.max_tokens

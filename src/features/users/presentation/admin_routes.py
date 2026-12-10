@@ -12,12 +12,14 @@ from sqlmodel import Session
 
 from src.core.database import get_session
 from src.core.security import require_roles
-from src.features.services.domain.ports import IServiceRepository
+from src.features.services.domain.ports import IScheduleRepository, IServiceRepository
 from src.features.services.presentation.routes import get_service_repository
+from src.features.services.presentation.schedules_routes import get_schedule_repository
 from src.features.users.application.manage_staff_use_cases import (
     CreateStaffAccountUseCase,
     ListStaffAccountsUseCase,
     ResendStaffCredentialsUseCase,
+    UpdateDoctorAssignmentUseCase,
     UpdateStaffStatusUseCase,
 )
 from src.features.users.application.ports import IUnitOfWork
@@ -313,3 +315,41 @@ def resend_staff_credentials_email(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=str(exc),
         )
+
+
+class UpdateDoctorAssignmentRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    especialidad_id: Optional[uuid.UUID] = None
+    consultorio: Optional[str] = Field(default=None, min_length=1, max_length=64)
+
+
+def get_update_doctor_assignment_use_case(
+    uow: IUnitOfWork = Depends(get_unit_of_work),
+    user_repo: IUserRepository = Depends(get_user_repository),
+    service_repo: IServiceRepository = Depends(get_service_repository),
+    schedule_repo: IScheduleRepository = Depends(get_schedule_repository),
+) -> UpdateDoctorAssignmentUseCase:
+    return UpdateDoctorAssignmentUseCase(uow, user_repo, service_repo, schedule_repo)
+
+
+@admin_users_router.patch("/{user_id}/assignment", response_model=StaffUserResponse)
+def update_doctor_assignment(
+    user_id: uuid.UUID,
+    request: UpdateDoctorAssignmentRequest,
+    _admin: User = Depends(require_staff_admin),
+    use_case: UpdateDoctorAssignmentUseCase = Depends(get_update_doctor_assignment_use_case),
+) -> StaffUserResponse:
+    if request.especialidad_id is None and request.consultorio is None:
+        raise HTTPException(status_code=422, detail="Indique la especialidad o el consultorio")
+    try:
+        doctor = use_case.execute(
+            user_id,
+            str(request.especialidad_id) if request.especialidad_id is not None else None,
+            request.consultorio,
+        )
+    except StaffNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except EspecialidadRequeridaError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return StaffUserResponse.from_domain(doctor)

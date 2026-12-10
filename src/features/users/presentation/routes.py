@@ -93,6 +93,9 @@ class UserProfileResponse(BaseModel):
     birth_date: Optional[date] = None
     phone: Optional[str] = None
     last_profile_update: Optional[str] = None
+    full_name: Optional[str] = None
+    consultorio: Optional[str] = None
+    must_change_password: bool = False
     doctor_id: Optional[uuid.UUID] = None
     service_id: Optional[str] = None
 
