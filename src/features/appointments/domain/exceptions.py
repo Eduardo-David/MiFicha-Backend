@@ -191,7 +191,7 @@ class FaltaEvidenciaDocumentalError(AppointmentDomainException):
     def __init__(
         self,
         message: str = (
-            "Es obligatorio adjuntar una imagen de comprobante o evidencia médica "
+            "Es obligatorio adjuntar un archivo de comprobante o evidencia médica "
             "para procesar la impugnación"
         ),
     ) -> None:
@@ -230,14 +230,11 @@ class ImpugnacionDuplicadaError(AppointmentDomainException):
         super().__init__(message)
 
 
-class FormatoEvidenciaInvalidoError(AppointmentDomainException):
-    """Raised when uploaded evidence file is not an allowed image or PDF format."""
+class EvidenciaDemasiadoGrandeError(AppointmentDomainException):
+    """Raised when the appeal attachment exceeds the size limit."""
 
-    def __init__(
-        self,
-        message: str = "Formato de archivo inválido. Solo se permiten imágenes o PDF",
-    ) -> None:
-        super().__init__(message)
+    def __init__(self) -> None:
+        super().__init__("El archivo de evidencia supera el límite de 10 MiB")
 
 
 class AppealNotFoundError(AppointmentDomainException):

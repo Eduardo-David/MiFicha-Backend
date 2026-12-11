@@ -17,7 +17,6 @@ from src.features.appointments.data.media_storage import LocalStorageService
 from src.features.appointments.domain.exceptions import (
     AppointmentValidationError,
     FaltaEvidenciaDocumentalError,
-    FormatoEvidenciaInvalidoError,
     ImpugnacionDuplicadaError,
     SanctionAppealForbiddenError,
     SancionNoImpugnableError,
@@ -126,10 +125,6 @@ def test_submit_appeal_use_case_and_local_storage(tmp_path: Path):
     # Rejects missing evidence
     with pytest.raises(FaltaEvidenciaDocumentalError):
         uc.execute(sanction.id, patient_id, "Medical emergency certificate", b"", "note.jpg", "image/jpeg", current_time=now)
-
-    # Rejects wrong file format
-    with pytest.raises(FormatoEvidenciaInvalidoError):
-        uc.execute(sanction.id, patient_id, "Medical emergency certificate", b"exe", "bad.exe", "application/octet-stream", current_time=now)
 
     # Rejects other user
     with pytest.raises(SanctionAppealForbiddenError):

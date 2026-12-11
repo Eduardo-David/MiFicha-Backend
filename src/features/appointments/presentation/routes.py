@@ -68,7 +68,10 @@ from src.features.appointments.application.reserve_token_use_case import (
 from src.features.appointments.application.submit_appeal_use_case import (
     SubmitAppealUseCase,
 )
-from src.features.appointments.data.media_storage import build_media_storage_service
+from src.features.appointments.data.media_storage import (
+    MAX_APPEAL_FILE_BYTES,
+    build_media_storage_service,
+)
 from src.features.appointments.data.push_notifier import (
     MockPushNotificationService,
     SqlAlchemyDeviceLookup,
@@ -92,7 +95,7 @@ from src.features.appointments.domain.exceptions import (
     FaltaEvidenciaDocumentalError,
     FichaActivaDuplicadaError,
     FichaInactivaError,
-    FormatoEvidenciaInvalidoError,
+    EvidenciaDemasiadoGrandeError,
     ImpugnacionDuplicadaError,
     PacienteSancionadoError,
     SanctionAppealForbiddenError,
@@ -642,11 +645,13 @@ async def submit_sanction_appeal(
     filename = ""
     content_type = ""
     if file is not None:
-        file_bytes = await file.read()
+        file_bytes = await file.read(MAX_APPEAL_FILE_BYTES + 1)
         filename = file.filename or ""
         content_type = file.content_type or ""
 
     try:
+        if file_bytes is not None and len(file_bytes) > MAX_APPEAL_FILE_BYTES:
+            raise EvidenciaDemasiadoGrandeError()
         result = use_case.execute(
             sanction_id=sanction_id,
             paciente_id=current_user.id,
@@ -660,10 +665,11 @@ async def submit_sanction_appeal(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc))
     except ImpugnacionDuplicadaError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
+    except EvidenciaDemasiadoGrandeError as exc:
+        raise HTTPException(status_code=status.HTTP_413_CONTENT_TOO_LARGE, detail=str(exc))
     except (
         FaltaEvidenciaDocumentalError,
         SancionNoImpugnableError,
-        FormatoEvidenciaInvalidoError,
         AppointmentValidationError,
     ) as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))

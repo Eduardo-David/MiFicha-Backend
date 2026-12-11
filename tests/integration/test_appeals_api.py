@@ -11,7 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from src.features.appointments.application.ports import IAppointmentUnitOfWork
-from src.features.appointments.data.media_storage import LocalStorageService
+from src.features.appointments.data.media_storage import MAX_APPEAL_FILE_BYTES, LocalStorageService
 from src.features.appointments.domain.models import (
     EstadoImpugnacion,
     ImpugnacionSancion,
@@ -184,7 +184,7 @@ def test_bdd2_and_bdd3_missing_file_and_missing_sanction_return_400(env):
         headers=headers,
     )
     assert no_file_resp.status_code == 400
-    assert "Es obligatorio adjuntar una imagen de comprobante" in no_file_resp.json()["detail"]
+    assert "Es obligatorio adjuntar un archivo de comprobante" in no_file_resp.json()["detail"]
 
     # Non-existent sanction -> 400
     missing_resp = env["client"].post(
@@ -203,3 +203,60 @@ def test_bdd2_and_bdd3_missing_file_and_missing_sanction_return_400(env):
         headers=other_headers,
     )
     assert foreign_resp.status_code == 403
+
+
+@pytest.mark.parametrize(
+    "filename, mime, suffix",
+    [
+        ("certificado.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", ".docx"),
+        ("archivo-sin-extension", "application/octet-stream", ".bin"),
+        ("comprobante.html", "text/html", ".html"),
+    ],
+)
+def test_appeal_accepts_generic_attachment_and_serves_it_as_download(env, monkeypatch, filename, mime, suffix):
+    patient, headers = _seed_patient(env["user_repo"], env["jwt"], "p@test.com")
+    now = datetime.now(timezone.utc)
+    sanction = SancionPaciente(
+        paciente_id=patient.id, start_time=now - timedelta(hours=1), expires_at=now + timedelta(hours=47),
+    )
+    env["sanction_repo"].save(sanction)
+    content = b"opaque evidence bytes"
+    submitted = env["client"].post(
+        f"/api/v1/appointments/sanctions/{sanction.id}/appeals",
+        data={"motivo": "Presento un comprobante"},
+        files={"file": (filename, content, mime)},
+        headers=headers,
+    )
+    assert submitted.status_code == 201
+    url = submitted.json()["evidence_url"]
+    assert url.endswith(suffix)
+    assert len(url) <= 512
+    assert env["appeal_repo"].find_pending_by_sanction(sanction.id).evidencia_url == url
+
+    mount = next(route for route in app.routes if getattr(route, "name", None) == "appeal-media")
+    monkeypatch.setattr(mount.app, "all_directories", [env["storage_dir"]])
+    response = env["client"].get(url, headers={"Origin": "http://localhost:3000"})
+    assert response.status_code == 200
+    assert response.content == content
+    assert response.headers["Content-Disposition"] == "attachment"
+    assert response.headers["Content-Type"] == "application/octet-stream"
+    assert response.headers["X-Content-Type-Options"] == "nosniff"
+
+
+def test_appeal_rejects_oversize_attachment_before_persisting(env):
+    patient, headers = _seed_patient(env["user_repo"], env["jwt"], "p@test.com")
+    now = datetime.now(timezone.utc)
+    sanction = SancionPaciente(
+        paciente_id=patient.id, start_time=now - timedelta(hours=1), expires_at=now + timedelta(hours=47),
+    )
+    env["sanction_repo"].save(sanction)
+    response = env["client"].post(
+        f"/api/v1/appointments/sanctions/{sanction.id}/appeals",
+        data={"motivo": "Presento un comprobante"},
+        files={"file": ("grande.zip", b"x" * (MAX_APPEAL_FILE_BYTES + 1), "application/zip")},
+        headers=headers,
+    )
+    assert response.status_code == 413
+    assert "10 MiB" in response.json()["detail"]
+    assert not list(env["storage_dir"].iterdir())
+    assert env["appeal_repo"].find_pending_by_sanction(sanction.id) is None

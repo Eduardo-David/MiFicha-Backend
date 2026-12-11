@@ -280,6 +280,8 @@ class ImpugnacionSancion:
         clean_evidence = evidencia_url.strip() if isinstance(evidencia_url, str) else ""
         if not clean_evidence:
             raise FaltaEvidenciaDocumentalError()
+        if len(clean_evidence) > 512:
+            raise AppointmentValidationError("La URL de evidencia supera los 512 caracteres")
 
         clean_motivo = motivo.strip() if isinstance(motivo, str) else ""
         if len(clean_motivo) < 10:

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import os
+import re
 import uuid
 from pathlib import Path
 from typing import Optional
@@ -12,38 +12,24 @@ import httpx
 from src.core.config import Settings, settings
 from src.features.appointments.domain.exceptions import (
     FaltaEvidenciaDocumentalError,
-    FormatoEvidenciaInvalidoError,
+    EvidenciaDemasiadoGrandeError,
 )
 from src.features.appointments.domain.ports import IMediaStorageService
 
-ALLOWED_CONTENT_TYPES = frozenset(
-    {
-        "image/jpeg",
-        "image/jpg",
-        "image/png",
-        "image/webp",
-        "application/pdf",
-    }
-)
-ALLOWED_EXTENSIONS = frozenset({".jpg", ".jpeg", ".png", ".webp", ".pdf"})
+MAX_APPEAL_FILE_BYTES = 10 * 1024 * 1024
+_SAFE_SUFFIX = re.compile(r"\.[a-z0-9][a-z0-9_-]{0,23}")
 
 
-def _validate_and_name_file(
-    file_content: bytes,
-    filename: str,
-    content_type: str,
-) -> tuple[str, str]:
-    """Validate non-empty allowed image/PDF bytes and generate a unique safe name."""
+def _validate_and_name_file(file_content: bytes, filename: str) -> str:
+    """Accept opaque file bytes and keep only a safe suffix on the generated name."""
     if not file_content:
         raise FaltaEvidenciaDocumentalError()
+    if len(file_content) > MAX_APPEAL_FILE_BYTES:
+        raise EvidenciaDemasiadoGrandeError()
 
-    ext = os.path.splitext(filename or "")[1].lower()
-    normalized_type = (content_type or "").split(";")[0].strip().lower()
-    if normalized_type not in ALLOWED_CONTENT_TYPES and ext not in ALLOWED_EXTENSIONS:
-        raise FormatoEvidenciaInvalidoError()
-
-    safe_ext = ext if ext in ALLOWED_EXTENSIONS else ".bin"
-    return f"{uuid.uuid4().hex}{safe_ext}", normalized_type or "application/octet-stream"
+    suffix = Path(filename.replace("\\", "/")).suffix.lower()
+    extension = suffix if _SAFE_SUFFIX.fullmatch(suffix) else ".bin"
+    return f"{uuid.uuid4().hex}{extension}"
 
 
 class LocalStorageService(IMediaStorageService):
@@ -62,7 +48,7 @@ class LocalStorageService(IMediaStorageService):
         filename: str,
         content_type: str,
     ) -> str:
-        stored_name, _ = _validate_and_name_file(file_content, filename, content_type)
+        stored_name = _validate_and_name_file(file_content, filename)
         self.base_dir.mkdir(parents=True, exist_ok=True)
         target_path = self.base_dir / stored_name
         target_path.write_bytes(file_content)
@@ -88,16 +74,14 @@ class SupabaseStorageService(IMediaStorageService):
         filename: str,
         content_type: str,
     ) -> str:
-        stored_name, mime = _validate_and_name_file(
-            file_content, filename, content_type
-        )
+        stored_name = _validate_and_name_file(file_content, filename)
         upload_url = (
             f"{self.supabase_url}/storage/v1/object/{self.bucket}/{stored_name}"
         )
         headers = {
             "Authorization": f"Bearer {self.service_key}",
             "apikey": self.service_key,
-            "Content-Type": mime,
+            "Content-Type": "application/octet-stream",
         }
         response = httpx.post(
             upload_url,
@@ -125,16 +109,14 @@ class CloudinaryStorageService(IMediaStorageService):
         filename: str,
         content_type: str,
     ) -> str:
-        stored_name, mime = _validate_and_name_file(
-            file_content, filename, content_type
-        )
+        stored_name = _validate_and_name_file(file_content, filename)
         upload_url = (
             f"https://api.cloudinary.com/v1_1/{self.cloud_name}/auto/upload"
         )
         response = httpx.post(
             upload_url,
             data={"upload_preset": self.upload_preset},
-            files={"file": (stored_name, file_content, mime)},
+            files={"file": (stored_name, file_content, "application/octet-stream")},
             timeout=15.0,
         )
         response.raise_for_status()

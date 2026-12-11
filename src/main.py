@@ -5,6 +5,8 @@ from fastapi import Depends, FastAPI, HTTPException, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from sqlmodel import Session
+from starlette.responses import Response
+from starlette.types import Scope
 
 from src.core.config import settings
 from src.core.database import get_session
@@ -27,6 +29,7 @@ app.add_middleware(
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["Content-Disposition"],
 )
 
 
@@ -48,10 +51,22 @@ def database_health_check(session: Session = Depends(get_session)):
         ) from exc
 
 
+class AppealEvidenceFiles(StaticFiles):
+    """Serve user-supplied evidence as downloads."""
+
+    async def get_response(self, path: str, scope: Scope) -> Response:
+        response = await super().get_response(path, scope)
+        if response.status_code in (200, 206):
+            response.headers["Content-Disposition"] = "attachment"
+            response.headers["Content-Type"] = "application/octet-stream"
+            response.headers["X-Content-Type-Options"] = "nosniff"
+        return response
+
+
 if settings.STORAGE_BACKEND.strip().lower() == "local":
-    media_root = Path(settings.MEDIA_ROOT)
-    (media_root / "appeals").mkdir(parents=True, exist_ok=True)
-    app.mount("/media", StaticFiles(directory=str(media_root)), name="media")
+    appeal_media_root = Path(settings.MEDIA_ROOT) / "appeals"
+    appeal_media_root.mkdir(parents=True, exist_ok=True)
+    app.mount("/media/appeals", AppealEvidenceFiles(directory=appeal_media_root), name="appeal-media")
 
 
 app.include_router(staff_profile_router, prefix=settings.API_V1_STR, tags=["staff-profile"])
