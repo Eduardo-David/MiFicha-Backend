@@ -37,6 +37,7 @@ class StaffProfileUpdateRequest(BaseModel):
     email: EmailStr | None = None
     identity_card: Annotated[str, StringConstraints(strip_whitespace=True, min_length=5)] | None = None
     phone: Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^[67][0-9]{7}$")] | None = None
+    consultorio: Annotated[str, StringConstraints(strip_whitespace=True, max_length=64)] | None = None
     current_password: SecretStr | None = None
 
 
@@ -93,6 +94,8 @@ def update_staff_profile(
             email=request.email,
             identity_card=request.identity_card,
             phone=request.phone,
+            consultorio=request.consultorio,
+            update_consultorio="consultorio" in request.model_fields_set,
             current_password=request.current_password.get_secret_value() if request.current_password else None,
         )
     except InvalidCredentialsException as exc:

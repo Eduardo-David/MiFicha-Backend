@@ -36,6 +36,8 @@ class UpdateStaffProfileUseCase:
         identity_card: str | None,
         phone: str | None,
         current_password: str | None,
+        consultorio: str | None = None,
+        update_consultorio: bool = False,
     ) -> None:
         with self.uow:
             user = self.user_repo.lock_by_id(user_id)
@@ -49,6 +51,9 @@ class UpdateStaffProfileUseCase:
                 if match is not None and match.id != user.id:
                     raise EntityAlreadyExistsException("email", "El correo ya está registrado")
                 user.email = email
+
+            if update_consultorio:
+                user.consultorio = (consultorio or "").strip() or None
 
             if full_name is not None:
                 user.full_name = full_name

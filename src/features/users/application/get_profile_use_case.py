@@ -51,7 +51,7 @@ class GetProfileUseCase:
             "full_name": user.full_name or (
                 " ".join(filter(None, (persona.first_name, persona.last_name))) if persona else None
             ),
-            "consultorio": user.consultorio if user.role == "doctor" else None,
+            "consultorio": user.consultorio if user.role in ("doctor", "admin") else None,
             "must_change_password": user.must_change_password,
             "first_name": (persona.first_name or None) if persona else None,
             "last_name": (persona.last_name or None) if persona else None,

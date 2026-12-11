@@ -79,7 +79,7 @@ def test_staff_profile_details_and_partial_edits(staff_client):
     assert phone.json()["phone"] == "71234567"
     assert phone.json()["identity_card"] is None
     assert (phone.json()["first_name"], phone.json()["last_name"]) == ("Ana", "Perez")
-    assert client.put(url, headers=doctor, json={"consultorio": "B-02"}).status_code == 422
+    assert client.put(url, headers=doctor, json={"especialidad_id": str(uuid4())}).status_code == 422
 
     email = {"email": "updated@example.com"}
     assert client.put(url, headers=doctor, json=email).status_code == 401
@@ -152,3 +152,31 @@ def test_admin_can_reassign_doctor_and_keep_recurring_hours(staff_client):
     schedules = client.get(f"/api/v1/doctors/schedules/{doctor_id}", headers=doctor).json()
     assert schedules["service_id"] == new_service_id
     assert schedules["schedules"][0]["start_time"] == "08:00:00"
+
+
+@pytest.mark.parametrize("is_admin", [False, True])
+def test_staff_can_change_or_clear_own_consultorio(staff_client, is_admin):
+    client, doctor, admin, patient, _, _, _ = staff_client
+    headers, other = (admin, doctor) if is_admin else (doctor, admin)
+    other_room = client.get("/api/v1/auth/me", headers=other).json()["consultorio"]
+    url = "/api/v1/users/me"
+
+    updated = client.put(url, headers=headers, json={"consultorio": "  B-12  "})
+    assert updated.status_code == 200
+    assert updated.json()["consultorio"] == "B-12"
+    assert updated.json()["identity_card"] is None
+    assert updated.json()["birth_date"] is None
+
+    partial = client.put(url, headers=headers, json={"phone": "71234567"})
+    assert partial.status_code == 200
+    assert partial.json()["consultorio"] == "B-12"
+    assert client.get("/api/v1/auth/me", headers=other).json()["consultorio"] == other_room
+    assert client.put(url, headers=patient, json={"consultorio": "A-10"}).status_code == 403
+    assert client.put(url, headers=headers, json={"consultorio": "x" * 65}).status_code == 422
+
+    for empty in ("   ", None):
+        client.put(url, headers=headers, json={"consultorio": "B-12"})
+        cleared = client.put(url, headers=headers, json={"consultorio": empty})
+        assert cleared.status_code == 200
+        assert cleared.json()["consultorio"] is None
+        assert client.get("/api/v1/auth/me", headers=headers).json()["consultorio"] is None
