@@ -82,6 +82,9 @@ class _AppealRepo(IAppealRepository):
     def find_pending_by_sanction(self, sancion_id: uuid.UUID) -> Optional[ImpugnacionSancion]:
         return next((a for a in self.appeals.values() if a.sancion_id == sancion_id and a.estado == EstadoImpugnacion.PENDIENTE_DE_REVISION), None)
 
+    def list_history(self, estado: Optional[EstadoImpugnacion]) -> List[ImpugnacionSancion]:
+        return [a for a in self.appeals.values() if estado is None or a.estado == estado]
+
     def list_pending(self) -> List[ImpugnacionSancion]:
         return [a for a in self.appeals.values() if a.estado == EstadoImpugnacion.PENDIENTE_DE_REVISION]
 
@@ -235,3 +238,30 @@ def test_bdd2_bdd3_bdd5_reject_appeal_validation_and_rbac(env):
     assert ok_reject.json()["sanction_cleared"] is False
     assert env["sanction_repo"].find_by_id(sanction.id).esta_activa() is True
     assert reason in env["push"].sent[0]["body"]
+
+
+def test_admin_can_filter_appeal_history(env):
+    _, admin = _seed_user(env["user_repo"], env["jwt"], "admin", "admin@example.com")
+    patient, patient_headers = _seed_user(env["user_repo"], env["jwt"], "patient", "patient@example.com")
+    _, pending = _seed_pending_appeal(env, patient.id)
+    _, approved = _seed_pending_appeal(env, patient.id)
+    _, rejected = _seed_pending_appeal(env, patient.id)
+    client = env["client"]
+    url = "/api/v1/admin/appeals"
+    for appeal, body in (
+        (approved, {"decision": "APPROVED"}),
+        (rejected, {"decision": "REJECTED", "rejection_reason": "Evidencia insuficiente"}),
+    ):
+        assert client.post(f"{url}/{appeal.id}/resolve", json=body, headers=admin).status_code == 200
+
+    for state, item in (("PENDIENTE", pending), ("APROBADA", approved), ("RECHAZADA", rejected)):
+        response = client.get(url, params={"estado": state}, headers=admin)
+        assert response.status_code == 200
+        assert [row["appeal_id"] for row in response.json()] == [str(item.id)]
+    rows = client.get(url, headers=admin).json()
+    assert {row["estado"] for row in rows} == {"PENDIENTE_DE_REVISION", "APROBADA", "RECHAZADA"}
+    rejected_row = next(row for row in rows if row["estado"] == "RECHAZADA")
+    assert rejected_row["resolved_at"] is not None
+    assert rejected_row["motivo_rechazo"] == "Evidencia insuficiente"
+    assert client.get(url, params={"estado": "INVALIDO"}, headers=admin).status_code == 422
+    assert client.get(url, headers=patient_headers).status_code == 403

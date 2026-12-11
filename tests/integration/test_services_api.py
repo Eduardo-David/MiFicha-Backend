@@ -364,3 +364,22 @@ def test_services_cors_preflight_allows_web_portal() -> None:
 
     assert response.status_code == 200
     assert response.headers.get("access-control-allow-origin") == "*"
+
+
+def test_admin_patches_service_description_and_requirements(services_setup):
+    client = services_setup["client"]
+    admin = {"Authorization": f"Bearer {services_setup['tokens']['admin']}"}
+    created = client.post("/api/v1/services", headers=admin, json={
+        "nombre": "Pediatria", "descripcion": "Consulta inicial", "requisitos": "Carnet",
+    }).json()
+    url = f"/api/v1/services/{created['id']}"
+    response = client.patch(url, headers=admin, json={"descripcion": "Consulta y controles"})
+    assert response.status_code == 200
+    assert response.json() == {**created, "descripcion": "Consulta y controles"}
+    response = client.patch(url, headers=admin, json={"requisitos": "Carnet y referencia"})
+    assert response.status_code == 200
+    assert response.json()["requisitos"] == "Carnet y referencia"
+    assert response.json()["descripcion"] == "Consulta y controles"
+    assert client.patch(url, headers=admin, json={}).status_code == 422
+    assert client.patch(url, headers=admin, json={"descripcion": " "}).status_code == 422
+    assert client.patch("/api/v1/services/missing", headers=admin, json={"requisitos": "Carnet"}).status_code == 404

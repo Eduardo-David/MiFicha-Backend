@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import List, Optional
+from typing import List, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
@@ -12,6 +12,7 @@ from pydantic import BaseModel
 from src.core.security import require_roles
 from src.features.appointments.application.ports import IAppointmentUnitOfWork
 from src.features.appointments.application.resolve_appeal_use_case import (
+    ListAppealHistoryUseCase,
     ListPendingAppealsUseCase,
     ResolveAppealUseCase,
 )
@@ -21,7 +22,7 @@ from src.features.appointments.domain.exceptions import (
     AppointmentValidationError,
     RejectionReasonRequiredError,
 )
-from src.features.appointments.domain.models import DecisionImpugnacion
+from src.features.appointments.domain.models import DecisionImpugnacion, EstadoImpugnacion
 from src.features.appointments.domain.ports import (
     IAppealRepository,
     IDeviceLookupPort,
@@ -54,6 +55,26 @@ class PendingAppealItem(BaseModel):
     evidencia_url: str
     estado: str
     created_at: datetime
+
+
+class AppealHistoryItem(PendingAppealItem):
+    resolved_at: Optional[datetime]
+    motivo_rechazo: Optional[str]
+
+
+AppealFilter = Literal["PENDIENTE", "PENDIENTE_DE_REVISION", "APROBADA", "RECHAZADA", "TODAS"]
+
+
+@admin_appeals_router.get("", response_model=List[AppealHistoryItem])
+def list_appeals(
+    estado: AppealFilter = "TODAS",
+    _admin: User = Depends(require_admin_appeal_reviewer),
+    appeal_repo: IAppealRepository = Depends(get_appeal_repository),
+) -> List[AppealHistoryItem]:
+    if estado == "PENDIENTE":
+        estado = "PENDIENTE_DE_REVISION"
+    state = None if estado == "TODAS" else EstadoImpugnacion(estado)
+    return [AppealHistoryItem(**item) for item in ListAppealHistoryUseCase(appeal_repo).execute(state)]
 
 
 class ResolveAppealRequest(BaseModel):

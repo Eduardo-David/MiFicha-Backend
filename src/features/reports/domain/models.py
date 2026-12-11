@@ -7,9 +7,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, datetime
-from typing import List, Optional
+from typing import List, Literal, Optional
 
 from .exceptions import InvalidDateRangeError
+
+DateBasis = Literal["created_at", "target_date"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,6 +105,8 @@ class WaitTimeForecast:
     model_metrics: ModelMetrics
     predicted_wait_times_by_position: List[PronosticoTiempoEspera]
     predicted_bottleneck_hours: List[str]
+    prediction_source: Literal["model", "queue_baseline", "unavailable"] = "model"
+    training_samples: int = 0
 
 
 @dataclass(frozen=True, slots=True)

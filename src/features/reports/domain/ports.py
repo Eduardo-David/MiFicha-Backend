@@ -8,7 +8,7 @@ from datetime import date, datetime
 from typing import Callable, List, Optional
 
 from .models import (
-    EstadisticasAtencion, ModelTrainingResult, SpecialtyTotals, TokenAnalyticsRow, WaitTimeForecast,
+    DateBasis, EstadisticasAtencion, ModelTrainingResult, SpecialtyTotals, TokenAnalyticsRow, WaitTimeForecast,
 )
 
 
@@ -21,6 +21,7 @@ class IAnalyticsRepository(abc.ABC):
         start_date: date,
         end_date: date,
         service_id: Optional[str] = None,
+        date_basis: DateBasis = "created_at",
     ) -> List[TokenAnalyticsRow]:
         """Return token projection rows within [start_date, end_date]."""
         raise NotImplementedError
@@ -28,10 +29,11 @@ class IAnalyticsRepository(abc.ABC):
 
     def fetch_specialty_totals(
         self, start_date: date, end_date: date, service_id: Optional[str] = None,
+        date_basis: DateBasis = "created_at",
     ) -> List[SpecialtyTotals]:
         """Aggregate the token projection for repositories without SQL."""
         groups = defaultdict(list)
-        for row in self.fetch_tokens_in_range(start_date, end_date, service_id):
+        for row in self.fetch_tokens_in_range(start_date, end_date, service_id, date_basis):
             groups[row.service_id, row.service_name].append(row)
 
         totals = []

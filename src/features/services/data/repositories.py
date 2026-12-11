@@ -106,6 +106,15 @@ class SqlAlchemyServiceRepository(IServiceRepository):
             return None
         return self._to_domain(db_service)
 
+    def lock_by_id(self, service_id: str) -> Optional[ServicioMedico]:
+        statement = (
+            select(ServicioMedicoDB).where(ServicioMedicoDB.id == service_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        row = self.session.exec(statement).first()
+        return self._to_domain(row) if row is not None else None
+
     def find_by_name_insensitive(self, nombre: str) -> Optional[ServicioMedico]:
         """Find a medical service matching nombre case-insensitively."""
         normalized = nombre.strip().lower()

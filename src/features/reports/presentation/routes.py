@@ -18,7 +18,7 @@ from src.features.reports.application.generate_reports_use_case import (
 from src.features.reports.data.analytics_repository import SqlAlchemyAnalyticsRepository
 from src.features.reports.data.excel_generator import OpenpyxlReportExporter
 from src.features.reports.data.ml_predictor import SklearnWaitTimePredictor
-from src.features.reports.domain.models import WaitTimeForecast
+from src.features.reports.domain.models import DateBasis, WaitTimeForecast
 from src.features.reports.domain.exceptions import (
     InsufficientTrainingHistoryError,
     InvalidDateRangeError,
@@ -45,6 +45,7 @@ class ReportPeriodSchema(BaseModel):
 
     start_date: date
     end_date: date
+    date_basis: DateBasis
 
 
 class SpecialtyMetricSchema(BaseModel):
@@ -112,6 +113,7 @@ def get_management_report_summary(
     start_date: date = Query(...),
     end_date: date = Query(...),
     service_id: Optional[uuid.UUID] = Query(default=None),
+    date_basis: DateBasis = Query(default="created_at"),
     _admin: User = Depends(require_admin_reports),
     use_case: GenerateReportsUseCase = Depends(get_generate_reports_use_case),
 ) -> ManagementReportSummaryResponse:
@@ -121,6 +123,7 @@ def get_management_report_summary(
             start_date=start_date,
             end_date=end_date,
             service_id=service_id,
+            date_basis=date_basis,
         )
     except InvalidDateRangeError as exc:
         raise HTTPException(
@@ -132,6 +135,7 @@ def get_management_report_summary(
         period=ReportPeriodSchema(
             start_date=stats.start_date,
             end_date=stats.end_date,
+            date_basis=date_basis,
         ),
         total_issued_tokens=stats.indicators.total_issued_tokens,
         total_attended=stats.indicators.total_attended,
@@ -194,6 +198,7 @@ def export_management_report(
     end_date: date = Query(...),
     format: str = Query(default="xlsx"),
     service_id: Optional[uuid.UUID] = Query(default=None),
+    date_basis: DateBasis = Query(default="created_at"),
     _admin: User = Depends(require_admin_reports),
     use_case: GenerateReportsUseCase = Depends(get_generate_reports_use_case),
 ) -> Response:
@@ -203,6 +208,7 @@ def export_management_report(
             start_date=start_date,
             end_date=end_date,
             service_id=service_id,
+            date_basis=date_basis,
             fmt=format,
         )
     except InvalidDateRangeError as exc:

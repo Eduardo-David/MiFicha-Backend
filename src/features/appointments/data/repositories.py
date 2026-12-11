@@ -476,3 +476,11 @@ class SqlAlchemyAppealRepository(IAppealRepository):
             .order_by(ImpugnacionSancionDB.created_at.asc())
         ).all()
         return [self._to_domain(row) for row in rows]
+
+
+    def list_history(self, estado: Optional[EstadoImpugnacion]) -> List[ImpugnacionSancion]:
+        appeal = ImpugnacionSancionDB
+        statement = select(appeal).order_by(appeal.created_at.desc(), appeal.id)
+        if estado is not None:
+            statement = statement.where(appeal.estado == estado.value)
+        return [self._to_domain(row) for row in self.session.exec(statement)]

@@ -16,6 +16,7 @@ from src.features.services.application.ports import IServiceUnitOfWork
 from src.features.services.application.services_use_cases import (
     CreateServiceUseCase,
     ListServicesUseCase,
+    UpdateServiceDetailsUseCase,
     UpdateServiceStatusUseCase,
 )
 from src.features.services.data.repositories import (
@@ -43,6 +44,13 @@ class CreateServiceRequest(BaseModel):
     nombre: str = Field(..., min_length=3, max_length=100)
     descripcion: str = Field(..., min_length=5, max_length=500)
     requisitos: str = Field(..., min_length=3, max_length=500)
+
+
+class UpdateServiceDetailsRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    descripcion: Optional[str] = Field(default=None, min_length=5, max_length=500)
+    requisitos: Optional[str] = Field(default=None, min_length=3, max_length=500)
 
 
 class UpdateServiceStatusRequest(BaseModel):
@@ -219,3 +227,23 @@ def update_service_status(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=str(exc),
         )
+
+@services_router.patch("/{service_id}", response_model=ServiceResponse)
+def update_service_details(
+    service_id: str,
+    request: UpdateServiceDetailsRequest,
+    _admin: User = Depends(require_admin),
+    service_repo: IServiceRepository = Depends(get_service_repository),
+    uow: IServiceUnitOfWork = Depends(get_service_unit_of_work),
+) -> ServiceResponse:
+    if request.descripcion is None and request.requisitos is None:
+        raise HTTPException(status_code=422, detail="Indique descripcion o requisitos")
+    try:
+        service = UpdateServiceDetailsUseCase(service_repo, uow).execute(
+            service_id, request.descripcion, request.requisitos,
+        )
+    except ServiceNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ServiceValidationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return ServiceResponse.from_domain(service)

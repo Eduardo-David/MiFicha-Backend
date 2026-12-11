@@ -49,6 +49,11 @@ class OpenpyxlReportExporter(IReportExporter):
 
         ind = stats.indicators
         pred = stats.wait_prediction
+        forecast_label = {
+            "model": "Pronostico de espera (modelo)",
+            "queue_baseline": "Espera estimada por ritmo de consulta",
+            "unavailable": "Pronostico de espera sin historial",
+        }[pred.ai_forecast.prediction_source]
         kpi_rows = [
             ("Total Fichas Emitidas", ind.total_issued_tokens, "#,##0"),
             ("Total Atendidos", ind.total_attended, "#,##0"),
@@ -59,7 +64,7 @@ class OpenpyxlReportExporter(IReportExporter):
             ("Tasa de Cancelación", ind.cancellation_rate_percentage / 100.0, "0.0%"),
             ("Espera Promedio Histórica", pred.avg_wait_time_minutes, '0.0" min"'),
             (
-                "Predicción Espera Próximo Turno (ML)",
+                forecast_label,
                 pred.ml_predicted_wait_time_minutes,
                 '0.0" min"',
             ),

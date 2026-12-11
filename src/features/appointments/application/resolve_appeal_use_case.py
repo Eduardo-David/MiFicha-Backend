@@ -17,6 +17,27 @@ from src.features.appointments.domain.ports import (
 )
 
 
+class ListAppealHistoryUseCase:
+    def __init__(self, appeal_repo: IAppealRepository) -> None:
+        self.appeal_repo = appeal_repo
+
+    def execute(self, estado: Optional[EstadoImpugnacion]) -> List[Dict[str, Any]]:
+        return [
+            {
+                "appeal_id": appeal.id,
+                "sancion_id": appeal.sancion_id,
+                "paciente_id": appeal.paciente_id,
+                "motivo": appeal.motivo,
+                "evidencia_url": appeal.evidencia_url,
+                "estado": appeal.estado.value,
+                "created_at": appeal.created_at,
+                "resolved_at": appeal.resolved_at,
+                "motivo_rechazo": appeal.motivo_rechazo,
+            }
+            for appeal in self.appeal_repo.list_history(estado)
+        ]
+
+
 class ListPendingAppealsUseCase:
     """List appeals in PENDIENTE_DE_REVISION state for admin triage."""
 

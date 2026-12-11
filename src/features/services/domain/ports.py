@@ -29,6 +29,9 @@ class IServiceRepository(abc.ABC):
         """Find a medical service by its identifier."""
         raise NotImplementedError
 
+    def lock_by_id(self, service_id: str) -> Optional[ServicioMedico]:
+        return self.find_by_id(service_id)
+
     @abc.abstractmethod
     def find_by_name_insensitive(self, nombre: str) -> Optional[ServicioMedico]:
         """Find a medical service by name (case-insensitive)."""

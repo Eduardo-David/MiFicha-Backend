@@ -32,11 +32,12 @@ class _MemAnalyticsRepo(IAnalyticsRepository):
         start_date: date,
         end_date: date,
         service_id: Optional[str] = None,
+        date_basis: str = "created_at",
     ) -> List[TokenAnalyticsRow]:
         return [
             r
             for r in self.rows
-            if start_date <= r.target_date <= end_date
+            if start_date <= (r.target_date if date_basis == "target_date" else r.created_at.date()) <= end_date
             and (service_id is None or r.service_id == service_id)
         ]
 
@@ -141,3 +142,26 @@ def test_forecast_loads_existing_artifact_without_reading_history(tmp_path):
     assert loaded == trained
     assert [item.queue_position for item in loaded.predicted_wait_times_by_position] == list(range(1, 6))
     assert all(item.predicted_minutes >= 0 for item in loaded.predicted_wait_times_by_position)
+
+
+def test_forecast_ignores_booking_lead_time_and_labels_queue_baseline(tmp_path):
+    service_id = str(uuid.uuid4())
+    day = date(2026, 11, 12)
+    call = datetime(2026, 11, 12, 14, tzinfo=timezone.utc)
+    rows = [
+        TokenAnalyticsRow(
+            service_id, "Pediatria", day, "ATENDIDO", call - timedelta(hours=18),
+            call, doctor_id="doctor", completed_at=call + timedelta(minutes=12),
+        ),
+        TokenAnalyticsRow(
+            service_id, "Pediatria", day, "ATENDIDO", call - timedelta(minutes=10),
+            call, doctor_id="doctor", completed_at=call + timedelta(minutes=12),
+        ),
+    ]
+
+    predictor = SklearnWaitTimePredictor(tmp_path / "wait_time_model.joblib")
+    result = predictor.forecast(rows, lambda: rows, call)
+    assert result.training_samples == 1
+    assert result.prediction_source == "queue_baseline"
+    assert result.model_metrics.mae_minutes is None
+    assert [p.predicted_minutes for p in result.predicted_wait_times_by_position] == [0, 12, 24, 36, 48]

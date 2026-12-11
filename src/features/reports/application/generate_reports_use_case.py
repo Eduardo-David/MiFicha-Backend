@@ -8,6 +8,7 @@ from typing import Optional
 
 from src.features.reports.domain.exceptions import UnsupportedExportFormatError
 from src.features.reports.domain.models import (
+    DateBasis,
     EstadisticasAtencion,
     EstadisticasEspecialidad,
     IndicadorAusentismo,
@@ -39,11 +40,12 @@ class GenerateReportsUseCase:
         start_date: date,
         end_date: date,
         service_id: Optional[uuid.UUID] = None,
+        date_basis: DateBasis = "created_at",
     ) -> EstadisticasAtencion:
         """Compute hospital-wide and per-specialty metrics over [start_date, end_date]."""
         EstadisticasAtencion.validate_date_range(start_date, end_date)
         service_key = str(service_id) if service_id is not None else None
-        totals = self.analytics_repo.fetch_specialty_totals(start_date, end_date, service_key)
+        totals = self.analytics_repo.fetch_specialty_totals(start_date, end_date, service_key, date_basis)
         indicators = IndicadorAusentismo.from_counts(
             total_issued_tokens=sum(item.total_tokens for item in totals),
             total_attended=sum(item.attended for item in totals),
@@ -53,7 +55,7 @@ class GenerateReportsUseCase:
         called_count = sum(item.called_count for item in totals)
         avg_wait = sum(item.wait_minutes_sum for item in totals) / called_count if called_count else 0.0
         forecast = self.predictor.forecast(
-            self.analytics_repo.fetch_tokens_in_range(start_date, end_date, service_key),
+            self.analytics_repo.fetch_tokens_in_range(start_date, end_date, service_key, date_basis),
             self.analytics_repo.fetch_training_history,
             datetime.combine(end_date, time.min, tzinfo=timezone.utc),
         )
@@ -92,6 +94,7 @@ class GenerateReportsUseCase:
         end_date: date,
         service_id: Optional[uuid.UUID] = None,
         fmt: str = "xlsx",
+        date_basis: DateBasis = "created_at",
     ) -> bytes:
         """Generate downloadable Excel (.xlsx) workbook for the selected period."""
         if fmt.strip().lower() != "xlsx":
@@ -104,5 +107,6 @@ class GenerateReportsUseCase:
             start_date=start_date,
             end_date=end_date,
             service_id=service_id,
+            date_basis=date_basis,
         )
         return self.exporter.export_excel(stats)

@@ -9,7 +9,7 @@ from sqlalchemy import extract, func
 from sqlmodel import Session, select
 
 from src.features.appointments.data.models import FichaMedicaDB
-from src.features.reports.domain.models import SpecialtyTotals, TokenAnalyticsRow
+from src.features.reports.domain.models import DateBasis, SpecialtyTotals, TokenAnalyticsRow
 from src.features.reports.domain.ports import IAnalyticsRepository
 from src.features.services.data.models import ServicioMedicoDB
 
@@ -34,11 +34,13 @@ class SqlAlchemyAnalyticsRepository(IAnalyticsRepository):
         start_date: date,
         end_date: date,
         service_id: Optional[str] = None,
+        date_basis: DateBasis = "created_at",
     ) -> List[TokenAnalyticsRow]:
-        return self._fetch_tokens(*self._period_filters(start_date, end_date, service_id))
+        return self._fetch_tokens(*self._period_filters(start_date, end_date, service_id, date_basis))
 
     def fetch_specialty_totals(
         self, start_date: date, end_date: date, service_id: Optional[str] = None,
+        date_basis: DateBasis = "created_at",
     ) -> List[SpecialtyTotals]:
         token = FichaMedicaDB
         service = ServicioMedicoDB
@@ -55,7 +57,7 @@ class SqlAlchemyAnalyticsRepository(IAnalyticsRepository):
                 func.coalesce(func.sum(waits), 0),
             )
             .join(service, token.service_id == service.id)
-            .where(*self._period_filters(start_date, end_date, service_id))
+            .where(*self._period_filters(start_date, end_date, service_id, date_basis))
             .group_by(token.service_id, service.nombre)
         )
         return [
@@ -64,12 +66,17 @@ class SqlAlchemyAnalyticsRepository(IAnalyticsRepository):
         ]
 
     @staticmethod
-    def _period_filters(start_date: date, end_date: date, service_id: Optional[str]):
-        filters = [FichaMedicaDB.created_at >= datetime.combine(start_date, time.min, tzinfo=timezone.utc)]
-        if end_date < date.max:
-            filters.append(
-                FichaMedicaDB.created_at < datetime.combine(end_date + timedelta(days=1), time.min, tzinfo=timezone.utc)
-            )
+    def _period_filters(
+        start_date: date, end_date: date, service_id: Optional[str], date_basis: DateBasis,
+    ):
+        token = FichaMedicaDB
+        if date_basis == "target_date":
+            filters = [token.target_date.between(start_date, end_date)]
+        else:
+            filters = [token.created_at >= datetime.combine(start_date, time.min, tzinfo=timezone.utc)]
+            if end_date < date.max:
+                cutoff = datetime.combine(end_date + timedelta(days=1), time.min, tzinfo=timezone.utc)
+                filters.append(token.created_at < cutoff)
         if service_id is not None:
             filters.append(FichaMedicaDB.service_id == service_id)
         return filters

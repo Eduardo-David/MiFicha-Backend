@@ -206,6 +206,10 @@ class IAppealRepository(abc.ABC):
         """Find an open PENDIENTE_DE_REVISION appeal for sancion_id."""
         raise NotImplementedError
 
+    def list_history(self, estado: Optional[EstadoImpugnacion]) -> List[ImpugnacionSancion]:
+        """List stored appeals, optionally limited to a resolution state."""
+        raise NotImplementedError
+
     @abc.abstractmethod
     def list_pending(self) -> List[ImpugnacionSancion]:
         """Return all appeals awaiting administrator review."""

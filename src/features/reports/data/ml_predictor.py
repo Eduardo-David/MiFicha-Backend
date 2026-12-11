@@ -6,11 +6,12 @@ import os
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from statistics import mean
+from statistics import mean, median
 from tempfile import NamedTemporaryFile
 from threading import Lock
 from typing import Callable
 
+from src.features.appointments.domain.models import DEFAULT_CONSULTATION_MINUTES
 from src.features.reports.domain.exceptions import InsufficientTrainingHistoryError
 from src.features.reports.domain.models import (
     ModelMetrics,
@@ -21,6 +22,7 @@ from src.features.reports.domain.models import (
 )
 from src.features.reports.domain.ports import IWaitTimePredictor
 
+MODEL_VERSION = 2
 MODEL_PATH = "/media/models/wait_time_model.joblib"
 HOSPITAL_TIMEZONE = timezone(timedelta(hours=-4))
 BUSINESS_HOURS = range(8, 19)
@@ -64,9 +66,13 @@ def _training_data(
                 counts[doctor_id] += 1
 
         wait = row.wait_time_minutes
-        if wait is None:
-            continue
         local_time = row.created_at.astimezone(HOSPITAL_TIMEZONE)
+        # Advance bookings measure reservation lead time, not same-day queue waits.
+        if (
+            wait is None or wait < 0 or local_time.date() != row.target_date
+            or row.called_at.astimezone(HOSPITAL_TIMEZONE).date() != row.target_date
+        ):
+            continue
         features.append([
             row.queue_position,
             totals[row.doctor_id] / counts[row.doctor_id] if counts[row.doctor_id] else 0.0,
@@ -92,7 +98,7 @@ class SklearnWaitTimePredictor(IWaitTimePredictor):
 
         features, targets, doctor_averages = _training_data(rows)
         if not targets:
-            raise InsufficientTrainingHistoryError("No hay fichas llamadas para entrenar el modelo")
+            raise InsufficientTrainingHistoryError("No hay fichas emitidas y llamadas el dia de la cita para entrenar el modelo")
 
         model = RandomForestRegressor(n_estimators=50, random_state=42)
         metrics = ModelMetrics(None, None)
@@ -102,11 +108,20 @@ class SklearnWaitTimePredictor(IWaitTimePredictor):
             model.fit(features[:split], targets[:split])
             predicted = model.predict(features[split:]).clip(min=0.0)
             metrics = ModelMetrics(
-                r2_score=round(float(r2_score(targets[split:], predicted)), 4),
+                r2_score=(
+                    round(float(r2_score(targets[split:], predicted)), 4)
+                    if len(set(targets[split:])) > 1 else None
+                ),
                 mae_minutes=round(float(mean_absolute_error(targets[split:], predicted)), 4),
             )
         model.fit(features, targets)
-        artifact = {"model": model, "metrics": metrics, "doctor_averages": doctor_averages}
+        artifact = {
+            "version": MODEL_VERSION,
+            "model": model,
+            "metrics": metrics,
+            "doctor_averages": doctor_averages,
+            "training_samples": len(targets),
+        }
         self.model_path.parent.mkdir(parents=True, exist_ok=True)
         with NamedTemporaryFile(dir=self.model_path.parent, delete=False) as handle:
             staged = Path(handle.name)
@@ -134,15 +149,14 @@ class SklearnWaitTimePredictor(IWaitTimePredictor):
         import joblib
 
         with self._lock:
-            if self.model_path.is_file():
-                artifact = joblib.load(self.model_path)
-            else:
+            artifact = joblib.load(self.model_path) if self.model_path.is_file() else None
+            if not isinstance(artifact, dict) or artifact.get("version") != MODEL_VERSION:
                 try:
                     artifact, _ = self._fit_and_save(load_history())
                 except InsufficientTrainingHistoryError:
                     return WaitTimeForecast(None, ModelMetrics(None, None), [
                         PronosticoTiempoEspera(position, 0.0) for position in range(1, 6)
-                    ], [])
+                    ], [], prediction_source="unavailable")
 
         doctor_averages = artifact["doctor_averages"]
         report_doctors = {row.doctor_id for row in rows}
@@ -159,16 +173,33 @@ class SklearnWaitTimePredictor(IWaitTimePredictor):
         hourly = predictions.reshape(len(BUSINESS_HOURS), len(positions))
         hourly_means = hourly.mean(axis=1)
         overall_mean = hourly_means.mean()
+        position_means = hourly.mean(axis=0)
+        sample_count = artifact["training_samples"]
+        if sample_count < 3 or float(position_means.max() - position_means.min()) < 0.01:
+            positive_durations = [duration for duration in (durations or doctor_averages.values()) if duration > 0]
+            pace = median(positive_durations) if positive_durations else DEFAULT_CONSULTATION_MINUTES
+            return WaitTimeForecast(
+                self.model_path.as_posix(),
+                artifact["metrics"],
+                [
+                    PronosticoTiempoEspera(position, round((position - 1) * pace, 2))
+                    for position in positions
+                ],
+                [],
+                prediction_source="queue_baseline",
+                training_samples=sample_count,
+            )
         return WaitTimeForecast(
             self.model_path.as_posix(),
             artifact["metrics"],
             [
                 PronosticoTiempoEspera(position, round(float(prediction), 2))
-                for position, prediction in zip(positions, hourly.mean(axis=0))
+                for position, prediction in zip(positions, position_means)
             ],
             [
                 f"{hour:02d}:00-{hour + 1:02d}:00"
                 for hour, predicted in zip(BUSINESS_HOURS, hourly_means)
                 if predicted > overall_mean + 0.01
             ],
+            training_samples=sample_count,
         )

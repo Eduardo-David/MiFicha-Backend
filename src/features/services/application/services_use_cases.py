@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import List, Optional
 
 from src.features.services.application.ports import IServiceUnitOfWork
@@ -92,10 +93,32 @@ class UpdateServiceStatusUseCase:
         Raises:
             ServiceNotFoundError: If no service exists with the given ID.
         """
-        service = self.service_repo.find_by_id(service_id)
+        service = self.service_repo.lock_by_id(service_id)
         if service is None:
             raise ServiceNotFoundError()
 
         service.cambiar_estado(is_active)
         _persist_service(self.service_repo, service, self.uow)
         return service
+
+
+class UpdateServiceDetailsUseCase:
+    def __init__(self, service_repo: IServiceRepository, uow: IServiceUnitOfWork) -> None:
+        self.service_repo = service_repo
+        self.uow = uow
+
+    def execute(
+        self, service_id: str, descripcion: Optional[str], requisitos: Optional[str],
+    ) -> ServicioMedico:
+        with self.uow:
+            service = self.service_repo.lock_by_id(service_id)
+            if service is None:
+                raise ServiceNotFoundError()
+            updated = replace(
+                service,
+                descripcion=service.descripcion if descripcion is None else descripcion,
+                requisitos=service.requisitos if requisitos is None else requisitos,
+            )
+            self.service_repo.save(updated)
+            self.uow.commit()
+        return updated

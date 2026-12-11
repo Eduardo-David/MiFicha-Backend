@@ -53,21 +53,24 @@ class UpdateStaffProfileUseCase:
             if full_name is not None:
                 user.full_name = full_name
 
-            if identity_card is not None or phone is not None:
+            if full_name is not None or identity_card is not None or phone is not None:
                 persona = self.persona_repo.find_by_id(user.persona_id) if user.persona_id else None
+                first_name, _, last_name = (user.full_name or "").partition(" ")
+                names = {"first_name": first_name, "last_name": last_name.strip()}
                 if identity_card is not None:
                     match = self.persona_repo.find_by_identity_card(identity_card)
                     if match is not None and match.id != user.persona_id:
                         raise EntityAlreadyExistsException("identity_card", "La cédula ya está registrada")
 
                 if persona is None:
-                    persona = Persona(identity_card=identity_card, phone=phone)
+                    persona = Persona(identity_card=identity_card, phone=phone, **names)
                     user.persona_id = persona.id
                 else:
                     persona = replace(
                         persona,
                         identity_card=persona.identity_card if identity_card is None else identity_card,
                         phone=persona.phone if phone is None else phone,
+                        **(names if full_name is not None else {}),
                     )
                 self.persona_repo.save(persona)
 

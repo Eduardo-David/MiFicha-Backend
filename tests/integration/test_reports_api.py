@@ -53,11 +53,12 @@ class _AnalyticsRepo(IAnalyticsRepository):
         start_date: date,
         end_date: date,
         service_id: Optional[str] = None,
+        date_basis: str = "created_at",
     ) -> List[TokenAnalyticsRow]:
         return [
             r
             for r in self.rows
-            if start_date <= r.target_date <= end_date
+            if start_date <= (r.target_date if date_basis == "target_date" else r.created_at.date()) <= end_date
             and (service_id is None or r.service_id == service_id)
         ]
 
@@ -234,3 +235,27 @@ def test_sql_repository_filters_by_issue_date_and_includes_all_statuses():
         assert {row.queue_position for row in rows} == {1, 2, 3, 4}
         assert sorted(row.wait_time_minutes for row in rows if row.called_at) == [12.0, 18.0]
         assert len(repo.fetch_training_history()) == 6
+        scheduled = repo.fetch_tokens_in_range(date(2026, 11, 5), date(2026, 11, 5), service.id, "target_date")
+        assert {row.queue_position for row in scheduled} == {1, 2, 3, 4, 5}
+
+
+def test_report_date_basis_aligns_totals_and_specialties(env):
+    admin = _seed_user(env["user_repo"], env["jwt"], "admin", "admin@example.com")
+    issued = datetime(2026, 11, 1, 16, tzinfo=timezone.utc)
+    scheduled = date(2026, 11, 2)
+    service_id = str(uuid.uuid4())
+    env["analytics_repo"].rows = [
+        TokenAnalyticsRow(service_id, "Pediatria", scheduled, status, issued, None)
+        for status in ["ATENDIDO"] * 8 + ["NO_ATENDIDO", "EN_ESPERA"]
+    ]
+    query = "/api/v1/admin/reports/summary?start_date=2026-11-02&end_date=2026-11-02"
+    client = env["client"]
+    assert client.get(query, headers=admin).json()["total_issued_tokens"] == 0
+    response = client.get(query + "&date_basis=target_date", headers=admin)
+    assert response.status_code == 200
+    result = response.json()
+    assert result["period"]["date_basis"] == "target_date"
+    assert result["total_issued_tokens"] == result["metrics_by_specialty"][0]["total_tokens"] == 10
+    assert result["total_attended"] == 8
+    assert result["absenteeism_rate_percentage"] == 10
+    assert client.get(query + "&date_basis=invalid", headers=admin).status_code == 422

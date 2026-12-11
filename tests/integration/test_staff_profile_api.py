@@ -78,6 +78,7 @@ def test_staff_profile_details_and_partial_edits(staff_client):
     assert phone.status_code == 200
     assert phone.json()["phone"] == "71234567"
     assert phone.json()["identity_card"] is None
+    assert (phone.json()["first_name"], phone.json()["last_name"]) == ("Ana", "Perez")
     assert client.put(url, headers=doctor, json={"consultorio": "B-02"}).status_code == 422
 
     email = {"email": "updated@example.com"}
@@ -92,6 +93,14 @@ def test_staff_profile_details_and_partial_edits(staff_client):
     assert updated.status_code == 200
     assert updated.json()["identity_card"] == "12345678"
     assert updated.json()["full_name"] == "Ana Maria Perez"
+    assert (updated.json()["first_name"], updated.json()["last_name"]) == ("Ana", "Maria Perez")
+    admin_profile = client.put(url, headers=admin, json={
+        "full_name": "Lucia Lopez", "identity_card": "76543210", "phone": "61234567",
+    })
+    assert admin_profile.status_code == 200
+    assert (admin_profile.json()["first_name"], admin_profile.json()["last_name"]) == ("Lucia", "Lopez")
+    assert admin_profile.json()["birth_date"] is None
+    assert client.put(url, headers=admin, json={"phone": "51234567"}).status_code == 422
     assert updated.json()["email"] == email["email"]
     assert updated.json()["phone"] == "71234567"
     assert client.put(url, headers=admin, json={"identity_card": "12345678"}).status_code == 409
