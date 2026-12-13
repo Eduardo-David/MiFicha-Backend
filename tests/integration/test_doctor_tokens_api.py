@@ -127,6 +127,11 @@ def test_doctor_queue_is_scoped_and_returns_patient_details(doctor_tokens):
         "called_at": None,
         "tolerance_expires_at": None,
         "completed_at": None,
+        "doctor_id": rows[0]["doctor_id"],
+        "schedule_id": None,
+        "turno": None,
+        "reagendado": False,
+        "rescheduled_at": None,
     }
     assert rows[1]["patient_name"] is None
     assert rows[1]["identity_card"] is None

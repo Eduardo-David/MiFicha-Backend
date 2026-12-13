@@ -129,6 +129,10 @@ class FichaMedica:
     estimated_time: datetime
     id: uuid.UUID = field(default_factory=uuid.uuid4)
     estado: EstadoFicha = EstadoFicha.EN_ESPERA
+    schedule_id: Optional[str] = None
+    turno: Optional[str] = None
+    reagendado: bool = False
+    rescheduled_at: Optional[datetime] = None
     umbral_alerta: Optional[int] = None
     alerta_enviada: bool = False
     called_at: Optional[datetime] = None

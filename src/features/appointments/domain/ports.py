@@ -44,6 +44,9 @@ class ITokenRepository(abc.ABC):
         """Find an EN_ESPERA token for a patient in a given specialty (RN-03)."""
         raise NotImplementedError
 
+    def lock_service(self, service_id: str) -> None:
+        """Serialize changes to dated capacity and reservations for a service."""
+
     @abc.abstractmethod
     def acquire_next_token_number(
         self,

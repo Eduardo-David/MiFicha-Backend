@@ -42,6 +42,10 @@ class FichaActivaDuplicadaError(AppointmentDomainException):
         self.token_number = token_number
 
 
+class HorarioFechaNoDisponibleError(AppointmentDomainException):
+    """A dated slot is closed or does not match the requested schedule."""
+
+
 class CuposAgotadosError(AppointmentDomainException):
     """Raised when daily quota for the service/doctor/date is full (Exception E3)."""
 

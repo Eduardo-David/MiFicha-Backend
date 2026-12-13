@@ -13,6 +13,7 @@ from src.features.appointments.application.ports import (
 )
 from src.features.appointments.domain.exceptions import (
     DoctorNoDisponibleError,
+    HorarioFechaNoDisponibleError,
     FichaActivaDuplicadaError,
     PacienteSancionadoError,
     ServicioNoDisponibleError,
@@ -27,6 +28,7 @@ from src.features.appointments.domain.ports import (
     ISanctionRepository,
     ITokenRepository,
 )
+from src.features.services.domain.models import Shift
 from src.features.services.domain.ports import IServiceRepository
 from src.features.users.domain.ports import IUserRepository
 
@@ -82,6 +84,8 @@ class ReserveTokenUseCase:
         doctor_id: uuid.UUID,
         target_date: date,
         current_time: Optional[datetime] = None,
+        turno: Shift | None = None,
+        schedule_id: str | None = None,
     ) -> Dict[str, Any]:
         """Reserve the next sequential medical token for an authenticated patient."""
         now = current_time or datetime.now(timezone.utc)
@@ -107,33 +111,29 @@ class ReserveTokenUseCase:
                 exp.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
             )
 
-        existing_token = self.token_repo.find_active_by_patient_and_service(
-                paciente_id=paciente_id,
-                service_id=service_id_str,
-            )
-        if existing_token is not None:
-            raise FichaActivaDuplicadaError(
-                token_number=existing_token.token_number
-            )
-
-        schedule_cfg = self.schedule_provider.get_daily_config(
-            service_id=service_id_str,
-            doctor_id=doctor_id,
-            target_date=target_date,
-        )
-
         with self.uow:
-            correlative_number = self.token_repo.acquire_next_token_number(
-                service_id=service_id_str,
-                doctor_id=doctor_id,
-                target_date=target_date,
-                max_quota=schedule_cfg.max_tokens,
-            )
-            estimated_time = FichaMedica.calculate_estimated_time(
-                target_date=target_date,
-                service_start_time=schedule_cfg.start_time,
-                correlative_number=correlative_number,
-            )
+            self.token_repo.lock_service(service_id_str)
+            existing_token = self.token_repo.find_active_by_patient_and_service(paciente_id, service_id_str)
+            if existing_token is not None:
+                raise FichaActivaDuplicadaError(token_number=existing_token.token_number)
+
+            slot = self.schedule_provider.reserve_slot(service_id_str, doctor_id, target_date, turno, schedule_id)
+            if slot is not None:
+                correlative_number = slot.token_number
+                estimated_time = slot.estimated_time
+            else:
+                if turno is not None or schedule_id is not None:
+                    raise HorarioFechaNoDisponibleError("No hay un bloque habilitado para ese turno y fecha")
+                schedule_cfg = self.schedule_provider.get_daily_config(service_id_str, doctor_id, target_date)
+                correlative_number = self.token_repo.acquire_next_token_number(
+                    service_id=service_id_str,
+                    doctor_id=doctor_id,
+                    target_date=target_date,
+                    max_quota=schedule_cfg.max_tokens,
+                )
+                estimated_time = FichaMedica.calculate_estimated_time(
+                    target_date, schedule_cfg.start_time, correlative_number,
+                )
             token = FichaMedica(
                 paciente_id=paciente_id,
                 service_id=service_id_str,
@@ -141,6 +141,8 @@ class ReserveTokenUseCase:
                 target_date=target_date,
                 token_number=correlative_number,
                 estimated_time=estimated_time,
+                schedule_id=slot.schedule_id if slot else None,
+                turno=slot.turno.value if slot else None,
             )
             self.token_repo.save(token)
             self.uow.commit()
@@ -164,6 +166,10 @@ class ReserveTokenUseCase:
             "tokens_ahead": tokens_ahead,
             "service_name": service.nombre,
             "status": token.estado.value,
+            "schedule_id": token.schedule_id,
+            "turno": token.turno,
+            "target_date": token.target_date,
+            "reagendado": token.reagendado,
         }
 
 

@@ -403,7 +403,7 @@ def test_reserve_token_rejects_duplicate_active_specialty(tokens_setup) -> None:
         json=payload,
     )
     assert dup_resp.status_code == 409
-    assert "turno pendiente en esta especialidad" in dup_resp.json()["detail"]
+    assert "turno pendiente (número de ficha 1) en esta especialidad" in dup_resp.json()["detail"]
 
 
 def test_reserve_token_rejects_when_daily_quota_full(tokens_setup) -> None:

@@ -93,6 +93,10 @@ class SqlAlchemyTokenRepository(ITokenRepository):
             token_number=row.token_number,
             estimated_time=_as_utc(row.estimated_time),
             estado=EstadoFicha(row.estado),
+            schedule_id=row.schedule_id,
+            turno=row.turno,
+            reagendado=row.reagendado,
+            rescheduled_at=_opt_utc(row.rescheduled_at),
             umbral_alerta=row.umbral_alerta,
             alerta_enviada=row.alerta_enviada,
             called_at=_opt_utc(row.called_at),
@@ -116,6 +120,10 @@ class SqlAlchemyTokenRepository(ITokenRepository):
                 token_number=token.token_number,
                 estimated_time=_as_utc(token.estimated_time),
                 estado=token.estado.value,
+                schedule_id=token.schedule_id,
+                turno=token.turno,
+                reagendado=token.reagendado,
+                rescheduled_at=_opt_utc(token.rescheduled_at),
                 umbral_alerta=token.umbral_alerta,
                 alerta_enviada=token.alerta_enviada,
                 called_at=_opt_utc(token.called_at),
@@ -137,7 +145,7 @@ class SqlAlchemyTokenRepository(ITokenRepository):
 
     def find_by_id(self, token_id: uuid.UUID) -> Optional[FichaMedica]:
         row = self.session.exec(
-            select(FichaMedicaDB).where(FichaMedicaDB.id == token_id)
+            select(FichaMedicaDB).where(FichaMedicaDB.id == token_id).with_for_update().execution_options(populate_existing=True)
         ).first()
         return self._to_domain(row) if row is not None else None
 
@@ -188,12 +196,17 @@ class SqlAlchemyTokenRepository(ITokenRepository):
         ).first()
         return self._to_domain(row) if row is not None else None
 
+    def lock_service(self, service_id: str) -> None:
+        self.session.execute(
+            sa.select(sa.func.pg_advisory_xact_lock(sa.func.hashtextextended(service_id, 0)))
+        )
+
     def acquire_next_token_number(
         self,
         service_id: str,
         doctor_id: uuid.UUID,
         target_date: date,
-        max_quota: int,
+        max_quota: Optional[int],
     ) -> int:
         """Ensure counter row exists, lock via SELECT FOR UPDATE, check quota, increment."""
         upsert_stmt = (
@@ -205,7 +218,7 @@ class SqlAlchemyTokenRepository(ITokenRepository):
                 target_date=target_date,
                 last_number=0,
             )
-            .on_conflict_do_nothing(constraint="uq_cola_diaria_slot")
+            .on_conflict_do_nothing(index_elements=["service_id", "doctor_id", "target_date"])
         )
         self.session.execute(upsert_stmt)
 
@@ -219,21 +232,29 @@ class SqlAlchemyTokenRepository(ITokenRepository):
             .with_for_update()
         ).one()
 
-        active_count = self.session.exec(
-            select(sa.func.count())
-            .select_from(FichaMedicaDB)
-            .where(
+        if max_quota is not None:
+            active_count = self.session.exec(
+                select(sa.func.count())
+                .select_from(FichaMedicaDB)
+                .where(
+                    FichaMedicaDB.service_id == service_id,
+                    FichaMedicaDB.doctor_id == doctor_id,
+                    FichaMedicaDB.target_date == target_date,
+                    FichaMedicaDB.estado != EstadoFicha.CANCELADA_POR_USUARIO.value,
+                )
+            ).one()
+
+            if active_count >= max_quota:
+                raise CuposAgotadosError()
+
+        existing_max = self.session.exec(
+            select(sa.func.max(FichaMedicaDB.token_number)).where(
                 FichaMedicaDB.service_id == service_id,
                 FichaMedicaDB.doctor_id == doctor_id,
                 FichaMedicaDB.target_date == target_date,
-                FichaMedicaDB.estado != EstadoFicha.CANCELADA_POR_USUARIO.value,
             )
         ).one()
-
-        if active_count >= max_quota:
-            raise CuposAgotadosError()
-
-        counter_row.last_number += 1
+        counter_row.last_number = max(counter_row.last_number, existing_max or 0) + 1
         self.session.add(counter_row)
         self.session.flush()
         return counter_row.last_number

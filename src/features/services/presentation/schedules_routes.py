@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import time
+from datetime import date, datetime, time
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -19,6 +19,7 @@ from src.features.services.application.configure_schedule_use_case import (
     GetDoctorSchedulesUseCase,
 )
 from src.features.services.application.ports import IServiceUnitOfWork
+from src.features.services.data.dated_schedules import DatedSchedules, RescheduleConflict, ScheduleBlockNotFound
 from src.features.services.data.repositories import SqlAlchemyScheduleRepository
 from src.features.services.domain.exceptions import (
     AgendaConReservasError,
@@ -28,7 +29,7 @@ from src.features.services.domain.exceptions import (
     ServiceValidationError,
     UnauthorizedScheduleModificationError,
 )
-from src.features.services.domain.models import DayOfWeekEnum
+from src.features.services.domain.models import DayOfWeekEnum, Shift
 from src.features.services.domain.ports import (
     IActiveReservationChecker,
     IScheduleRepository,
@@ -96,6 +97,7 @@ class ScheduleBlockResponse(BaseModel):
     start_time: time
     end_time: time
     max_tokens: int
+    turno: Shift
 
 
 class DoctorSchedulesResponse(BaseModel):
@@ -236,7 +238,88 @@ def get_doctor_schedules(
                 start_time=item.start_time,
                 end_time=item.end_time,
                 max_tokens=item.max_tokens,
+                turno=Shift.from_start_time(item.start_time),
             )
             for item in result["schedules"]
         ],
     )
+
+
+class AvailabilityBlockResponse(BaseModel):
+    schedule_id: str
+    turno: Shift
+    start_time: time
+    end_time: time
+    is_blocked: bool
+    max_tokens: int
+    base_max_tokens: int
+    extra_capacity: int
+    active_tokens: int
+    free_tokens: int
+
+
+class ScheduleAvailabilityResponse(BaseModel):
+    doctor_id: uuid.UUID
+    service_id: str
+    target_date: date
+    turno: Optional[Shift]
+    available: bool
+    free_tokens: int
+    blocks: List[AvailabilityBlockResponse]
+
+
+class RescheduleBlockRequest(BaseModel):
+    target_date: date
+
+
+class RescheduledTokenResponse(BaseModel):
+    token_id: uuid.UUID
+    doctor_id: uuid.UUID
+    schedule_id: str
+    target_date: date
+    turno: Shift
+    token_number: int
+    estimated_time: datetime
+    status: str
+    reagendado: bool
+    rescheduled_at: datetime
+
+
+class RescheduleBlockResponse(BaseModel):
+    schedule_id: str
+    service_id: str
+    doctor_id: uuid.UUID
+    target_date: date
+    turno: Shift
+    is_blocked: bool
+    rescheduled_count: int
+    tokens: List[RescheduledTokenResponse]
+
+
+@schedules_router.get("/{doctor_id}/availability", response_model=ScheduleAvailabilityResponse)
+def get_schedule_availability(
+    doctor_id: uuid.UUID,
+    service_id: uuid.UUID,
+    target_date: date,
+    turno: Optional[Shift] = None,
+    _caller: User = Depends(get_current_user),
+    session: Session = Depends(get_session),
+) -> dict:
+    return DatedSchedules(session).availability(str(service_id), doctor_id, target_date, turno)
+
+
+@schedules_router.post("/{schedule_id}/reschedule", response_model=RescheduleBlockResponse)
+def reschedule_block(
+    schedule_id: uuid.UUID,
+    request: RescheduleBlockRequest,
+    caller: User = Depends(require_schedule_editor),
+    session: Session = Depends(get_session),
+) -> dict:
+    try:
+        return DatedSchedules(session).reschedule(caller, str(schedule_id), request.target_date)
+    except ScheduleBlockNotFound as exc:
+        raise HTTPException(status_code=404, detail="Horario inexistente o no habilitado para esa fecha") from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail="Solo puede reagendar su propio horario") from exc
+    except RescheduleConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc

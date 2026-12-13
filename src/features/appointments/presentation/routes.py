@@ -83,7 +83,7 @@ from src.features.appointments.data.repositories import (
     SqlAlchemyTokenRepository,
 )
 from src.features.appointments.data.schedule_provider import (
-    ScheduleRepositoryQuotaProvider,
+    DatedScheduleQuotaProvider,
 )
 from src.features.appointments.data.websocket_notifier import WebSocketQueueNotifier
 from src.features.appointments.domain.exceptions import (
@@ -96,6 +96,7 @@ from src.features.appointments.domain.exceptions import (
     FichaActivaDuplicadaError,
     FichaInactivaError,
     EvidenciaDemasiadoGrandeError,
+    HorarioFechaNoDisponibleError,
     ImpugnacionDuplicadaError,
     PacienteSancionadoError,
     SanctionAppealForbiddenError,
@@ -119,6 +120,8 @@ from src.features.appointments.domain.ports import (
     ISanctionRepository,
     ITokenRepository,
 )
+from src.features.services.data.dated_schedules import DatedSchedules
+from src.features.services.domain.models import Shift
 from src.features.services.domain.ports import IScheduleRepository, IServiceRepository
 from src.features.services.presentation.routes import get_service_repository
 from src.features.services.presentation.schedules_routes import get_schedule_repository
@@ -139,6 +142,8 @@ class TokenReservationRequest(BaseModel):
     service_id: uuid.UUID
     doctor_id: uuid.UUID
     target_date: date
+    turno: Optional[Shift] = None
+    schedule_id: Optional[uuid.UUID] = None
 
 
 class TokenReservationResponse(BaseModel):
@@ -150,6 +155,10 @@ class TokenReservationResponse(BaseModel):
     tokens_ahead: int
     service_name: str
     status: str
+    target_date: date
+    schedule_id: Optional[str] = None
+    turno: Optional[Shift] = None
+    reagendado: bool = False
 
 
 class DoctorTokenResponse(BaseModel):
@@ -165,6 +174,11 @@ class DoctorTokenResponse(BaseModel):
     called_at: Optional[datetime]
     tolerance_expires_at: Optional[datetime]
     completed_at: Optional[datetime]
+    doctor_id: uuid.UUID
+    schedule_id: Optional[str] = None
+    turno: Optional[Shift] = None
+    reagendado: bool = False
+    rescheduled_at: Optional[datetime] = None
 
 
 class QueueStatusResponse(BaseModel):
@@ -188,6 +202,11 @@ class FichaMedicaResponse(BaseModel):
     hora_atencion: Optional[datetime] = None
     turno: str
     consultorio: Optional[str] = None
+    doctor_id: uuid.UUID
+    target_date: date
+    schedule_id: Optional[str] = None
+    reagendado: bool = False
+    rescheduled_at: Optional[datetime] = None
 
 
 class CancelTokenResponse(BaseModel):
@@ -295,8 +314,9 @@ def get_device_lookup(
 
 def get_schedule_quota_provider(
     schedule_repo: IScheduleRepository = Depends(get_schedule_repository),
+    session: Session = Depends(get_session),
 ) -> IScheduleQuotaProvider:
-    return ScheduleRepositoryQuotaProvider(schedule_repo=schedule_repo)
+    return DatedScheduleQuotaProvider(schedule_repo, DatedSchedules(session))
 
 
 def get_alerts_handler(
@@ -471,6 +491,8 @@ def reserve_medical_token(
             service_id=request.service_id,
             doctor_id=request.doctor_id,
             target_date=request.target_date,
+            turno=request.turno,
+            schedule_id=str(request.schedule_id) if request.schedule_id else None,
         )
         return TokenReservationResponse(**result)
     except PacienteSancionadoError as exc:
@@ -483,6 +505,8 @@ def reserve_medical_token(
             status_code=status.HTTP_409_CONFLICT,
             detail=str(exc),
         )
+    except HorarioFechaNoDisponibleError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except CuposAgotadosError as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -707,6 +731,11 @@ def list_doctor_tokens(
             called_at=token.called_at,
             tolerance_expires_at=token.tolerance_expires_at,
             completed_at=token.completed_at,
+            doctor_id=token.doctor_id,
+            schedule_id=token.schedule_id,
+            turno=token.turno,
+            reagendado=token.reagendado,
+            rescheduled_at=token.rescheduled_at,
         )
         for token, patient_name, identity_card, phone in rows
     ]
@@ -735,6 +764,7 @@ def get_queue_status(
 )
 def get_mi_fichas(
     current_user: User = Depends(get_current_user),
+    session: Session = Depends(get_session),
 ) -> List[FichaMedicaResponse]:
     """Obtener las fichas médicas del paciente autenticado.
 
@@ -748,45 +778,43 @@ def get_mi_fichas(
             detail="Solo los pacientes pueden acceder a esta información",
         )
 
-    # Crear repositorio y sesión
-    session = next(get_session())
-    try:
-        token_repo = SqlAlchemyTokenRepository(session)  # noqa: F841
+    # Buscar todas las fichas del paciente
+    statement = select(FichaMedicaDB).where(
+        FichaMedicaDB.paciente_id == current_user.id
+    )
+    fichas_db = session.exec(statement).all()
 
-        # Buscar todas las fichas del paciente
-        statement = select(FichaMedicaDB).where(
-            FichaMedicaDB.paciente_id == current_user.id
-        )
-        fichas_db = session.exec(statement).all()
+    # Cargar información del doctor para cada ficha
+    from src.features.users.data.repositories import SqlAlchemyUserRepository
 
-        # Cargar información del doctor para cada ficha
-        from src.features.users.data.repositories import SqlAlchemyUserRepository
+    user_repo = SqlAlchemyUserRepository(session)
 
-        user_repo = SqlAlchemyUserRepository(session)
+    results = []
+    for ficha in fichas_db:
+        doctor = user_repo.find_by_id(ficha.doctor_id)
+        doctor_name = doctor.full_name if doctor else None
+        turno = ficha.turno or calcular_turno(ficha.estimated_time)
+        consultorio = doctor.consultorio if doctor else None
 
-        results = []
-        for ficha in fichas_db:
-            doctor = user_repo.find_by_id(ficha.doctor_id)
-            doctor_name = doctor.full_name if doctor else None
-            turno = calcular_turno(ficha.estimated_time)
-            consultorio = doctor.consultorio if doctor else None
-
-            results.append(
-                FichaMedicaResponse(
-                    id=ficha.id,
-                    token_number=ficha.token_number,
-                    estimated_time=ficha.estimated_time,
-                    estado=ficha.estado,
-                    doctor_name=doctor_name,
-                    hora_atencion=ficha.estimated_time,
-                    turno=turno,
-                    consultorio=consultorio,
-                )
+        results.append(
+            FichaMedicaResponse(
+                id=ficha.id,
+                token_number=ficha.token_number,
+                estimated_time=ficha.estimated_time,
+                estado=ficha.estado,
+                doctor_name=doctor_name,
+                hora_atencion=ficha.estimated_time,
+                turno=turno,
+                consultorio=consultorio,
+                doctor_id=ficha.doctor_id,
+                target_date=ficha.target_date,
+                schedule_id=ficha.schedule_id,
+                reagendado=ficha.reagendado,
+                rescheduled_at=ficha.rescheduled_at,
             )
+        )
 
-        return results
-    finally:
-        session.close()
+    return results
 
 
 def calcular_turno(estimated_time: Optional[datetime]) -> str:

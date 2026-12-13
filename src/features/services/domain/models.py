@@ -79,6 +79,15 @@ class ServicioMedico:
         return self.nombre.casefold() == name.strip().casefold()
 
 
+class Shift(str, Enum):
+    MORNING = "MAÑANA"
+    AFTERNOON = "TARDE"
+
+    @classmethod
+    def from_start_time(cls, start_time: time) -> Shift:
+        return cls.MORNING if start_time < time(12) else cls.AFTERNOON
+
+
 class DayOfWeekEnum(str, Enum):
     """Days of the week for recurring doctor schedules."""
 

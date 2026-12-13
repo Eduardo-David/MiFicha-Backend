@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, time, timezone
+from datetime import date, datetime, time, timezone
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
@@ -67,3 +67,17 @@ class HorarioAtencionDB(SQLModel, table=True):
     end_time: time = Field(nullable=False)
     max_tokens: int = Field(nullable=False)
     is_active: bool = Field(default=True, nullable=False, index=True)
+
+
+class ScheduleDateOverrideDB(SQLModel, table=True):
+    """Date-specific closure and extra capacity for one weekly block."""
+
+    __tablename__ = "schedule_date_override"
+    __table_args__ = (sa.CheckConstraint("extra_capacity >= 0", name="ck_schedule_extra_capacity"),)
+
+    schedule_id: str = Field(
+        sa_column=sa.Column(sa.String(64), sa.ForeignKey("horario_atencion.id"), primary_key=True),
+    )
+    target_date: date = Field(primary_key=True)
+    is_blocked: bool = Field(default=False, nullable=False)
+    extra_capacity: int = Field(default=0, nullable=False)
