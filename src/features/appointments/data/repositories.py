@@ -196,6 +196,11 @@ class SqlAlchemyTokenRepository(ITokenRepository):
         ).first()
         return self._to_domain(row) if row is not None else None
 
+    def validate_call_window(self, token: FichaMedica, current_time: Optional[datetime]) -> None:
+        from src.features.services.data.dated_schedules import DatedSchedules
+
+        DatedSchedules(self.session).validate_call_window(token, current_time)
+
     def lock_service(self, service_id: str) -> None:
         self.session.execute(
             sa.select(sa.func.pg_advisory_xact_lock(sa.func.hashtextextended(service_id, 0)))

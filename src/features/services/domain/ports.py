@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import abc
 import uuid
+from datetime import date
 from typing import List, Optional
 
 from .models import DayOfWeekEnum, HorarioAtencion, ServicioMedico
@@ -68,6 +69,12 @@ class IScheduleRepository(abc.ABC):
 
 class IActiveReservationChecker(abc.ABC):
     """Port to verify whether a doctor has active EN_ESPERA tokens on a weekday."""
+
+    def lock_service(self, service_id: str) -> None:
+        """Coordinate schedule mutations with reservations."""
+
+    def blocks_schedule_change(self, block: HorarioAtencion, from_date: date) -> bool:
+        return self.has_active_reservations(block.doctor_id, block.day_of_week)
 
     @abc.abstractmethod
     def has_active_reservations(

@@ -42,6 +42,10 @@ class FichaActivaDuplicadaError(AppointmentDomainException):
         self.token_number = token_number
 
 
+class CallOutsideScheduleError(AppointmentDomainException):
+    """The patient can only be called during the booked block."""
+
+
 class HorarioFechaNoDisponibleError(AppointmentDomainException):
     """A dated slot is closed or does not match the requested schedule."""
 

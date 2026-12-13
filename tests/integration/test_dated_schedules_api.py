@@ -147,3 +147,84 @@ def test_no_destination_rolls_back_closure_and_keeps_all_tokens(dated_api):
     assert result.status_code == 409
     assert connection.execute(text("SELECT count(*) FROM pg_temp.schedule_date_override")).scalar_one() == 0
     assert connection.execute(text("SELECT count(*) FROM pg_temp.ficha_medica WHERE reagendado")).scalar_one() == 0
+
+
+def test_schedule_post_edits_by_id_and_preserves_old_week_until_effective_date(dated_api):
+    client, _, data = dated_api
+    doctor = headers(data["doctor_id"])
+    prefix = "/api/v1/doctors/schedules"
+    payload = {"doctor_id": str(data["doctor_id"]), "service_id": data["service_id"]}
+    thursday = {
+        "day_of_week": "THURSDAY", "start_time": "08:00:00", "end_time": "12:00:00",
+        "max_tokens": 8, "turno": "MAÑANA",
+    }
+    response = client.post(prefix, json={**payload, "schedules": [thursday]}, headers=doctor)
+    assert response.status_code == 201, response.text
+    response = client.post(
+        prefix, json={**payload, "schedules": [{**thursday, "turno": "TARDE"}]}, headers=doctor,
+    )
+    assert response.status_code == 422
+    monday_edit = {
+        "id": data["morning_id"], "day_of_week": "MONDAY", "start_time": "09:15:00",
+        "end_time": "10:00:00", "max_tokens": 2, "turno": "MAÑANA",
+    }
+    response = client.post(prefix, json={**payload, "schedules": [monday_edit]}, headers=doctor)
+    assert response.status_code == 201, response.text
+    following = data["day"] + timedelta(days=7)
+    next_version = {**monday_edit, "start_time": "09:30:00", "effective_from": str(following)}
+    response = client.post(prefix, json={**payload, "schedules": [next_version]}, headers=doctor)
+    assert response.status_code == 201, response.text
+
+    path = f"{prefix}/{data['doctor_id']}/availability"
+    query = {"service_id": data["service_id"], "turno": "MAÑANA"}
+    current = client.get(path, params={**query, "target_date": str(data["day"])}, headers=doctor).json()
+    future = client.get(path, params={**query, "target_date": str(following)}, headers=doctor).json()
+    assert [(b["schedule_id"], b["start_time"]) for b in current["blocks"]] == [(data["morning_id"], "09:15:00")]
+    assert len(future["blocks"]) == 1
+    assert future["blocks"][0]["schedule_id"] != data["morning_id"]
+    assert future["blocks"][0]["start_time"] == "09:30:00"
+
+
+def test_patient_catalog_hides_closed_blocks(dated_api):
+    client, _, data = dated_api
+    prefix = "/api/v1/doctors/schedules"
+    query = {"service_id": data["service_id"], "target_date": str(data["day"]), "turno": "MAÑANA"}
+    patient = headers(data["patient_id"])
+    catalog = f"{prefix}/availability/by-service"
+    available = client.get(catalog, params=query, headers=patient)
+    assert available.status_code == 200, available.text
+    assert [item["doctor_id"] for item in available.json()] == [str(data["doctor_id"])]
+    closed = client.post(
+        f"{prefix}/{data['morning_id']}/reschedule",
+        json={"target_date": str(data["day"])}, headers=headers(data["doctor_id"]),
+    )
+    assert closed.status_code == 200, closed.text
+    assert client.get(catalog, params=query, headers=patient).json() == []
+    direct = client.get(f"{prefix}/{data['doctor_id']}/availability", params=query, headers=patient)
+    assert direct.json()["blocks"] == []
+
+
+def test_call_uses_local_booking_date_and_exact_block_hours(dated_api, monkeypatch):
+    from src.features.services.data import dated_schedules
+
+    client, _, data = dated_api
+    doctor = headers(data["doctor_id"])
+    path = f"/api/v1/appointments/tokens/{data['tokens'][0]}/call"
+
+    class Clock(datetime):
+        local_now = datetime.combine(data["day"] - timedelta(days=1), time(15), HOSPITAL_TZ)
+
+        @classmethod
+        def now(cls, tz=None):
+            return cls.local_now.astimezone(tz)
+
+    monkeypatch.setattr(dated_schedules, "datetime", Clock)
+    assert client.post(path, headers=doctor).status_code == 409
+    Clock.local_now = datetime.combine(data["day"], time(11), HOSPITAL_TZ)
+    assert client.post(path, headers=doctor).status_code == 409
+    Clock.local_now = datetime.combine(data["day"], time(17), HOSPITAL_TZ)
+    assert client.post(path, headers=doctor).status_code == 409
+    Clock.local_now = datetime.combine(data["day"], time(14), HOSPITAL_TZ)
+    result = client.post(path, headers=doctor)
+    assert result.status_code == 200, result.text
+    assert result.json()["status"] == "ATENDIENDO"

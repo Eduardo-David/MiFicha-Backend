@@ -287,14 +287,14 @@ def test_bdd2_overlap_returns_409_and_bdd3_excess_capacity_returns_422(env):
         headers=doc_headers,
     )
 
-    # Overlapping MONDAY 11:00-14:00 -> 409
+    # Overlapping MONDAY 11:00-12:00 -> 409
     overlap_resp = env["client"].post(
         "/api/v1/doctors/schedules",
         json={
             "service_id": svc.id,
             "doctor_id": str(doc.id),
             "schedules": [
-                {"day_of_week": "MONDAY", "start_time": "11:00:00", "end_time": "14:00:00", "max_tokens": 4}
+                {"day_of_week": "MONDAY", "start_time": "11:00:00", "end_time": "12:00:00", "max_tokens": 4}
             ],
         },
         headers=doc_headers,
@@ -337,13 +337,14 @@ def test_bdd4_active_reservations_400_and_rbac_403(env):
 
     # Active bookings block modification on MONDAY -> 400
     env["checker"].has_bookings = True
+    existing = env["schedule_repo"].get_by_doctor(doc1.id)[0]
     resp_400 = env["client"].post(
         "/api/v1/doctors/schedules",
         json={
             "service_id": svc.id,
             "doctor_id": str(doc1.id),
             "schedules": [
-                {"day_of_week": "MONDAY", "start_time": "14:00:00", "end_time": "16:00:00", "max_tokens": 4}
+                {"id": existing.id, "day_of_week": "MONDAY", "start_time": "14:00:00", "end_time": "16:00:00", "max_tokens": 4}
             ],
         },
         headers=doc1_headers,

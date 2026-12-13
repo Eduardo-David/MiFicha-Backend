@@ -9,13 +9,13 @@ from sqlmodel import Session, select
 from src.features.appointments.application.ports import SlotAllocation
 from src.features.appointments.data.models import FichaMedicaDB
 from src.features.appointments.data.repositories import SqlAlchemyTokenRepository
-from src.features.appointments.domain.exceptions import CuposAgotadosError, HorarioFechaNoDisponibleError
-from src.features.appointments.domain.models import DEFAULT_CONSULTATION_MINUTES, EstadoFicha
+from src.features.appointments.domain.exceptions import CallOutsideScheduleError, CuposAgotadosError, HorarioFechaNoDisponibleError
+from src.features.appointments.domain.models import DEFAULT_CONSULTATION_MINUTES, EstadoFicha, FichaMedica
 from src.features.services.data.models import HorarioAtencionDB, ScheduleDateOverrideDB, ServicioMedicoDB
+from src.features.services.domain.calendar import HOSPITAL_TZ
 from src.features.services.domain.models import DayOfWeekEnum, Shift
 from src.features.users.data.models import User
 
-HOSPITAL_TZ = timezone(timedelta(hours=-4))
 SEARCH_DAYS = 5
 
 
@@ -114,7 +114,11 @@ class DatedSchedules:
             day = first + timedelta(days=offset)
             weekday = list(DayOfWeekEnum)[day.weekday()].value
             for row in weekly:
-                if row.day_of_week == weekday:
+                if (
+                    row.day_of_week == weekday
+                    and (row.effective_from is None or day >= row.effective_from)
+                    and (row.effective_until is None or day < row.effective_until)
+                ):
                     groups[(row.doctor_id, day)].append(DatedBlock(row, day, overrides.get((row.id, day))))
 
         token = FichaMedicaDB
@@ -149,8 +153,38 @@ class DatedSchedules:
             ordinal -= slot.block.max_tokens
         return None
 
-    def availability(self, service_id: str, doctor_id: UUID, day: date, turno: Shift | None) -> dict:
+    def availability(
+        self, service_id: str, doctor_id: UUID, day: date, turno: Shift | None,
+        *, include_blocked: bool = True,
+    ) -> dict:
         slots, unmatched = self._load_blocks(service_id, day, day, doctor_id)
+        slots = [slot for slot in slots if include_blocked or not slot.blocked]
+        return self._availability_result(service_id, doctor_id, day, turno, slots, bool(unmatched))
+
+    def available_doctors(self, service_id: str, day: date, turno: Shift) -> list[dict]:
+        slots, unmatched = self._load_blocks(service_id, day, day)
+        groups = defaultdict(list)
+        for slot in slots:
+            if not slot.blocked and slot.turno == turno:
+                groups[slot.block.doctor_id].append(slot)
+        unknown = {row.doctor_id for row in unmatched}
+        results = [
+            self._availability_result(service_id, doctor, day, turno, blocks, doctor in unknown)
+            for doctor, blocks in groups.items()
+        ]
+        available = [row for row in results if row["available"]]
+        if not available:
+            return []
+        names = dict(self.session.exec(
+            select(User.id, User.full_name).where(User.id.in_([row["doctor_id"] for row in available]))
+        ).all())
+        return [{**row, "doctor_name": names.get(row["doctor_id"])} for row in available]
+
+    @staticmethod
+    def _availability_result(
+        service_id: str, doctor_id: UUID, day: date, turno: Shift | None,
+        slots: list[DatedBlock], unmatched: bool,
+    ) -> dict:
         slots = [slot for slot in slots if turno is None or slot.turno == turno]
         return {
             "doctor_id": doctor_id, "service_id": service_id, "target_date": day,
@@ -170,6 +204,20 @@ class DatedSchedules:
                 for slot in slots
             ],
         }
+
+    def validate_call_window(self, token: FichaMedica, current_time: datetime | None) -> None:
+        now = current_time or datetime.now(timezone.utc)
+        if now.tzinfo is None:
+            now = now.replace(tzinfo=timezone.utc)
+        local = now.astimezone(HOSPITAL_TZ)
+        if local.date() != token.target_date:
+            raise CallOutsideScheduleError("Solo puede llamar en la fecha programada de la ficha")
+        slots, _ = self._load_blocks(token.service_id, token.target_date, token.target_date, token.doctor_id)
+        slot = next((item for item in slots if any(row.id == token.id for row in item.tokens)), None)
+        if slot is None or slot.blocked:
+            raise CallOutsideScheduleError("El bloque de la ficha no esta habilitado")
+        if not slot.block.start_time <= local.time() < slot.block.end_time:
+            raise CallOutsideScheduleError("Solo puede llamar dentro del horario del bloque de la ficha")
 
     def reserve_slot(
         self, service_id: str, doctor_id: UUID, day: date, turno: Shift | None, schedule_id: str | None,

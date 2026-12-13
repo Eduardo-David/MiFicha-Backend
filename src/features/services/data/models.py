@@ -66,6 +66,8 @@ class HorarioAtencionDB(SQLModel, table=True):
     start_time: time = Field(nullable=False)
     end_time: time = Field(nullable=False)
     max_tokens: int = Field(nullable=False)
+    effective_from: date | None = Field(default=None)
+    effective_until: date | None = Field(default=None)
     is_active: bool = Field(default=True, nullable=False, index=True)
 
 

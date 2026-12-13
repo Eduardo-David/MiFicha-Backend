@@ -151,6 +151,8 @@ class SqlAlchemyScheduleRepository(IScheduleRepository):
             start_time=row.start_time,
             end_time=row.end_time,
             max_tokens=row.max_tokens,
+            effective_from=row.effective_from,
+            effective_until=row.effective_until,
             is_active=row.is_active,
         )
 
@@ -196,11 +198,16 @@ class SqlAlchemyScheduleRepository(IScheduleRepository):
                         start_time=block.start_time,
                         end_time=block.end_time,
                         max_tokens=block.max_tokens,
+                        effective_from=block.effective_from,
+                        effective_until=block.effective_until,
                         is_active=block.is_active,
                     )
                 )
             else:
                 existing.service_id = block.service_id
+                existing.day_of_week = block.day_of_week.value
+                existing.effective_from = block.effective_from
+                existing.effective_until = block.effective_until
                 existing.start_time = block.start_time
                 existing.end_time = block.end_time
                 existing.max_tokens = block.max_tokens

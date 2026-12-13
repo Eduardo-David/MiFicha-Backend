@@ -28,6 +28,10 @@ class DuplicateServiceError(ServiceDomainException):
         super().__init__(message)
 
 
+class ScheduleBlockNotFoundError(Exception):
+    """An edit references a block outside the doctor's service."""
+
+
 class ServiceNotFoundError(ServiceDomainException):
     """Raised when a requested medical service does not exist."""
 

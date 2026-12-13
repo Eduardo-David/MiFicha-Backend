@@ -44,6 +44,9 @@ class ITokenRepository(abc.ABC):
         """Find an EN_ESPERA token for a patient in a given specialty (RN-03)."""
         raise NotImplementedError
 
+    def validate_call_window(self, token: FichaMedica, current_time: Optional[datetime]) -> None:
+        """Check that the current local time is in the booked schedule."""
+
     def lock_service(self, service_id: str) -> None:
         """Serialize changes to dated capacity and reservations for a service."""
 

@@ -14,7 +14,7 @@ from src.features.appointments.domain.exceptions import (
     ConsultationForbiddenError,
     TokenNoEncontradoError,
 )
-from src.features.appointments.domain.models import FichaMedica
+from src.features.appointments.domain.models import EstadoFicha, FichaMedica
 from src.features.appointments.domain.ports import (
     IAbsenceEventPublisher,
     IQueueNotifier,
@@ -74,6 +74,8 @@ class ConsultationFlowUseCase:
     ) -> Dict[str, Any]:
         """Transition token EN_ESPERA -> ATENDIENDO with 10-minute tolerance window."""
         token = self._load_authorized_token(token_id, caller_id, caller_role)
+        if token.estado == EstadoFicha.EN_ESPERA:
+            self.token_repo.validate_call_window(token, current_time)
         token.llamar(current_time=current_time)
 
         with self.uow:

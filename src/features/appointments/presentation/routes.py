@@ -89,6 +89,7 @@ from src.features.appointments.data.websocket_notifier import WebSocketQueueNoti
 from src.features.appointments.domain.exceptions import (
     AppointmentValidationError,
     CancelacionExtemporaneaError,
+    CallOutsideScheduleError,
     ConsultationForbiddenError,
     CuposAgotadosError,
     DoctorNoDisponibleError,
@@ -470,7 +471,7 @@ async def _run_consultation_action(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc))
     except ToleranciaNoExpiradaError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
-    except TransicionEstadoInvalidaError as exc:
+    except (CallOutsideScheduleError, TransicionEstadoInvalidaError) as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
 
 

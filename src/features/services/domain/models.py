@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass, field
-from datetime import datetime, time, timezone
+from datetime import date, datetime, time, timezone
 from enum import Enum
 from typing import Iterable, List
 
@@ -112,6 +112,8 @@ class HorarioAtencion:
     max_tokens: int
     id: str = field(default_factory=_generate_service_id)
     is_active: bool = True
+    effective_from: date | None = None
+    effective_until: date | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.day_of_week, DayOfWeekEnum):
@@ -138,6 +140,14 @@ class HorarioAtencion:
         if not (self.is_active and otro.is_active):
             return False
         if self.day_of_week != otro.day_of_week:
+            return False
+        if (
+            self.effective_until is not None and otro.effective_from is not None
+            and self.effective_until <= otro.effective_from
+        ) or (
+            otro.effective_until is not None and self.effective_from is not None
+            and otro.effective_until <= self.effective_from
+        ):
             return False
         return self.start_time < otro.end_time and self.end_time > otro.start_time
 

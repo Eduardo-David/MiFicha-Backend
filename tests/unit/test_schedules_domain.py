@@ -196,7 +196,7 @@ def test_configure_schedule_use_case_rbac_active_reservations_and_quota_provider
     assert monday_cfg.start_time == time(8, 0)
     assert monday_cfg.max_tokens == 8
 
-    # Adding on same day while active reservations exist -> AgendaConReservasError
+    # Editing an existing block while active reservations exist -> AgendaConReservasError
     uc_with_bookings = ConfigureScheduleUseCase(
         uow=uow,
         schedule_repo=schedule_repo,
@@ -213,6 +213,7 @@ def test_configure_schedule_use_case_rbac_active_reservations_and_quota_provider
             schedule_blocks=[
                 {
                     "day_of_week": "MONDAY",
+                    "id": schedule_repo.blocks[0].id,
                     "start_time": time(14, 0),
                     "end_time": time(16, 0),
                     "max_tokens": 4,
