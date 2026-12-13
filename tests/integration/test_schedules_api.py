@@ -113,8 +113,10 @@ class _FlagReservationChecker(IActiveReservationChecker):
     def __init__(self) -> None:
         self.has_bookings = False
 
-    def has_active_reservations(self, doctor_id: uuid.UUID, day_of_week: Optional[DayOfWeekEnum] = None) -> bool:
-        return self.has_bookings
+    def find_schedule_change_conflict(self, block, from_date):
+        from src.features.services.domain.ports import ScheduleChangeConflict
+
+        return ScheduleChangeConflict(from_date, "active_reservations") if self.has_bookings else None
 
 
 class _InMemTokenRepo(ITokenRepository):

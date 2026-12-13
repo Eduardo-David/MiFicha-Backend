@@ -8,21 +8,17 @@ from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
-from sqlmodel import Session, select
+from sqlmodel import Session
 
 from src.core.database import get_session
 from src.core.security import get_current_user, require_doctor, require_roles
-from src.features.appointments.data.models import FichaMedicaDB
 from src.features.appointments.data.repositories import SqlAlchemyTokenRepository
-from src.features.services.domain.calendar import HOSPITAL_TZ
-from src.features.appointments.domain.models import EstadoFicha
 from src.features.services.application.configure_schedule_use_case import (
     ConfigureScheduleUseCase,
     GetDoctorSchedulesUseCase,
 )
 from src.features.services.application.ports import IServiceUnitOfWork
 from src.features.services.data.dated_schedules import DatedSchedules, RescheduleConflict, ScheduleBlockNotFound
-from src.features.services.data.models import ScheduleDateOverrideDB
 from src.features.services.data.repositories import SqlAlchemyScheduleRepository
 from src.features.services.domain.exceptions import (
     AgendaConReservasError,
@@ -38,6 +34,7 @@ from src.features.services.domain.ports import (
     IActiveReservationChecker,
     IScheduleRepository,
     IServiceRepository,
+    ScheduleChangeConflict,
 )
 from src.features.services.presentation.routes import (
     get_service_repository,
@@ -126,38 +123,10 @@ class AppointmentActiveReservationChecker(IActiveReservationChecker):
     def lock_service(self, service_id: str) -> None:
         SqlAlchemyTokenRepository(self.session).lock_service(service_id)
 
-    def blocks_schedule_change(self, block: HorarioAtencion, from_date: date) -> bool:
-        overrides = self.session.exec(select(ScheduleDateOverrideDB.schedule_id).where(
-            ScheduleDateOverrideDB.schedule_id == block.id,
-            ScheduleDateOverrideDB.target_date >= from_date,
-        )).first()
-        if overrides is not None:
-            return True
-        token = FichaMedicaDB
-        rows = self.session.exec(select(token.schedule_id, token.target_date).where(
-            token.doctor_id == block.doctor_id,
-            token.service_id == block.service_id,
-            token.target_date >= from_date,
-            token.estado.in_([EstadoFicha.EN_ESPERA.value, EstadoFicha.ATENDIENDO.value]),
-        ))
-        weekday = list(DayOfWeekEnum).index(block.day_of_week)
-        return any(key == block.id or (key is None and day.weekday() == weekday) for key, day in rows)
-
-    def has_active_reservations(
-        self,
-        doctor_id: uuid.UUID,
-        day_of_week: Optional[DayOfWeekEnum] = None,
-    ) -> bool:
-        rows = self.session.exec(
-            select(FichaMedicaDB).where(
-                FichaMedicaDB.doctor_id == doctor_id,
-                FichaMedicaDB.estado == EstadoFicha.EN_ESPERA.value,
-            )
-        ).all()
-        if day_of_week is None:
-            return len(rows) > 0
-        weekdays = list(DayOfWeekEnum)
-        return any(weekdays[row.target_date.weekday()] == day_of_week for row in rows)
+    def find_schedule_change_conflict(
+        self, block: HorarioAtencion, from_date: date,
+    ) -> ScheduleChangeConflict | None:
+        return DatedSchedules(self.session).find_schedule_change_conflict(block, from_date)
 
 
 # Dependency Providers
@@ -226,7 +195,7 @@ def configure_doctor_schedule(
     except AgendaConReservasError as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
+            detail=exc.detail,
         )
     except HorarioTraslapadoError as exc:
         raise HTTPException(

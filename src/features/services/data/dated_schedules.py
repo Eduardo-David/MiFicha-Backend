@@ -13,7 +13,8 @@ from src.features.appointments.domain.exceptions import CallOutsideScheduleError
 from src.features.appointments.domain.models import DEFAULT_CONSULTATION_MINUTES, EstadoFicha, FichaMedica
 from src.features.services.data.models import HorarioAtencionDB, ScheduleDateOverrideDB, ServicioMedicoDB
 from src.features.services.domain.calendar import HOSPITAL_TZ
-from src.features.services.domain.models import DayOfWeekEnum, Shift
+from src.features.services.domain.models import DayOfWeekEnum, HorarioAtencion, Shift
+from src.features.services.domain.ports import ScheduleChangeConflict
 from src.features.users.data.models import User
 
 SEARCH_DAYS = 5
@@ -112,13 +113,8 @@ class DatedSchedules:
         groups = defaultdict(list)
         for offset in range((last - first).days + 1):
             day = first + timedelta(days=offset)
-            weekday = list(DayOfWeekEnum)[day.weekday()].value
             for row in weekly:
-                if (
-                    row.day_of_week == weekday
-                    and (row.effective_from is None or day >= row.effective_from)
-                    and (row.effective_until is None or day < row.effective_until)
-                ):
+                if self._occurs_on(row, day):
                     groups[(row.doctor_id, day)].append(DatedBlock(row, day, overrides.get((row.id, day))))
 
         token = FichaMedicaDB
@@ -138,6 +134,63 @@ class DatedSchedules:
             elif row.estado != EstadoFicha.CANCELADA_POR_USUARIO.value:
                 unmatched.append(row)
         return [slot for group in groups.values() for slot in group], unmatched
+
+    @staticmethod
+    def _occurs_on(block: HorarioAtencionDB | HorarioAtencion, day: date) -> bool:
+        return (
+            block.day_of_week == list(DayOfWeekEnum)[day.weekday()].value
+            and (block.effective_from is None or day >= block.effective_from)
+            and (block.effective_until is None or day < block.effective_until)
+        )
+
+    def find_schedule_change_conflict(
+        self, block: HorarioAtencion, from_date: date,
+    ) -> ScheduleChangeConflict | None:
+        start = max(from_date, block.effective_from or from_date)
+        override = ScheduleDateOverrideDB
+        weekly = HorarioAtencionDB
+        dates = (
+            select(override.target_date)
+            .join(weekly, override.schedule_id == weekly.id)
+            .where(weekly.id == block.id, weekly.doctor_id == block.doctor_id,
+                   weekly.service_id == block.service_id, override.target_date >= start)
+            .order_by(override.target_date)
+        )
+        token = FichaMedicaDB
+        reservations = select(token).where(
+            token.doctor_id == block.doctor_id,
+            token.service_id == block.service_id,
+            token.target_date >= start,
+            or_(token.schedule_id == block.id, token.schedule_id.is_(None)),
+            token.estado.in_((EstadoFicha.EN_ESPERA.value, EstadoFicha.ATENDIENDO.value)),
+        ).order_by(token.target_date, token.token_number)
+        if block.effective_until is not None:
+            dates = dates.where(override.target_date < block.effective_until)
+            reservations = reservations.where(token.target_date < block.effective_until)
+
+        rows = self.session.exec(reservations).all()
+        legacy_blocks = []
+        if any(row.schedule_id is None for row in rows):
+            legacy_blocks = self.session.exec(select(weekly).where(
+                weekly.doctor_id == block.doctor_id, weekly.service_id == block.service_id,
+                weekly.is_active.is_(True),
+            ).order_by(weekly.start_time, weekly.id)).all()
+
+        for row in rows:
+            if not self._occurs_on(block, row.target_date):
+                continue
+            if row.schedule_id is not None:
+                return ScheduleChangeConflict(row.target_date, "active_reservations")
+            candidates = [
+                DatedBlock(item, row.target_date, None)
+                for item in legacy_blocks if self._occurs_on(item, row.target_date)
+            ]
+            assigned = self._identify_block(candidates, row)
+            if assigned is not None and assigned.block.id == block.id:
+                return ScheduleChangeConflict(row.target_date, "active_reservations")
+
+        adjusted_date = next((day for day in self.session.exec(dates) if self._occurs_on(block, day)), None)
+        return ScheduleChangeConflict(adjusted_date, "date_override") if adjusted_date else None
 
     @staticmethod
     def _identify_block(candidates: list[DatedBlock], token: FichaMedicaDB) -> DatedBlock | None:

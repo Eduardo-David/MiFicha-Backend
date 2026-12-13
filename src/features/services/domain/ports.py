@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import abc
 import uuid
+from dataclasses import dataclass
 from datetime import date
 from typing import List, Optional
 
@@ -67,20 +68,20 @@ class IScheduleRepository(abc.ABC):
         raise NotImplementedError
 
 
+@dataclass(frozen=True)
+class ScheduleChangeConflict:
+    target_date: date
+    reason: str
+
+
 class IActiveReservationChecker(abc.ABC):
-    """Port to verify whether a doctor has active EN_ESPERA tokens on a weekday."""
+    """Port to identify changes that would affect existing reservations or dated adjustments."""
 
     def lock_service(self, service_id: str) -> None:
         """Coordinate schedule mutations with reservations."""
 
-    def blocks_schedule_change(self, block: HorarioAtencion, from_date: date) -> bool:
-        return self.has_active_reservations(block.doctor_id, block.day_of_week)
-
     @abc.abstractmethod
-    def has_active_reservations(
-        self,
-        doctor_id: uuid.UUID,
-        day_of_week: Optional[DayOfWeekEnum] = None,
-    ) -> bool:
-        """Return True if active EN_ESPERA reservations exist for the doctor/day."""
+    def find_schedule_change_conflict(
+        self, block: HorarioAtencion, from_date: date,
+    ) -> ScheduleChangeConflict | None:
         raise NotImplementedError

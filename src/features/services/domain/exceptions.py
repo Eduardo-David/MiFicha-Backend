@@ -60,15 +60,23 @@ class CapacidadExcedidaError(ServiceDomainException):
 
 
 class AgendaConReservasError(ServiceDomainException):
-    """Raised when modifying/shrinking a schedule that has active EN_ESPERA tokens."""
+    """An existing dated reservation or adjustment prevents a schedule edit."""
 
     def __init__(
-        self,
-        message: str = (
-            "No es posible modificar o reducir la agenda porque existen fichas "
-            "reservadas activas en este horario"
-        ),
+        self, doctor_id: str, schedule_id: str, target_date: str, reason: str,
     ) -> None:
+        message = (
+            "No es posible modificar el bloque porque tiene fichas reservadas activas"
+            if reason == "active_reservations"
+            else "No es posible modificar el bloque porque tiene un ajuste de disponibilidad para esa fecha"
+        )
+        self.detail = {
+            "message": message,
+            "doctor_id": doctor_id,
+            "schedule_id": schedule_id,
+            "target_date": target_date,
+            "reason": reason,
+        }
         super().__init__(message)
 
 

@@ -117,9 +117,14 @@ class ConfigureScheduleUseCase:
                 edited.add(previous.id)
                 if previous.effective_until and (effective_from or today) >= previous.effective_until:
                     raise ServiceValidationError("El bloque ya tiene una version posterior", field="id")
+                if effective_from is None and replace(previous, **values) == previous:
+                    continue
                 cutoff = effective_from or today
-                if self.reservation_checker.blocks_schedule_change(previous, cutoff):
-                    raise AgendaConReservasError()
+                conflict = self.reservation_checker.find_schedule_change_conflict(previous, cutoff)
+                if conflict is not None:
+                    raise AgendaConReservasError(
+                        str(previous.doctor_id), previous.id, conflict.target_date.isoformat(), conflict.reason,
+                    )
                 if effective_from and (previous.effective_from is None or effective_from > previous.effective_from):
                     ending = replace(previous, effective_until=effective_from)
                     proposed[ending.id] = ending

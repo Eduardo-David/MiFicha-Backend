@@ -103,8 +103,10 @@ class _StubReservationChecker(IActiveReservationChecker):
     def __init__(self, has_bookings: bool = False) -> None:
         self.has_bookings = has_bookings
 
-    def has_active_reservations(self, doctor_id: uuid.UUID, day_of_week: Optional[DayOfWeekEnum] = None) -> bool:
-        return self.has_bookings
+    def find_schedule_change_conflict(self, block, from_date):
+        from src.features.services.domain.ports import ScheduleChangeConflict
+
+        return ScheduleChangeConflict(from_date, "active_reservations") if self.has_bookings else None
 
 
 def test_horario_capacity_and_overlap_invariants():
