@@ -51,7 +51,6 @@ class PendingAppealItem(BaseModel):
     appeal_id: uuid.UUID
     sancion_id: uuid.UUID
     paciente_id: uuid.UUID
-    paciente_nombre: Optional[str] = None
     motivo: str
     evidencia_url: str
     estado: str

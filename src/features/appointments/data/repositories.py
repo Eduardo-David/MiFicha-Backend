@@ -492,21 +492,6 @@ class SqlAlchemyAppealRepository(IAppealRepository):
         ).first()
         return self._to_domain(row) if row is not None else None
 
-    def list_patient_names(self, patient_ids: set[uuid.UUID]) -> dict[uuid.UUID, str]:
-        if not patient_ids:
-            return {}
-        statement = (
-            select(DbUser.id, DbUser.full_name, DbPersona.first_name, DbPersona.last_name)
-            .outerjoin(DbPersona, DbUser.persona_id == DbPersona.id)
-            .where(DbUser.id.in_(patient_ids))
-        )
-        names = {}
-        for user_id, full_name, first_name, last_name in self.session.exec(statement):
-            name = (full_name or "").strip() or " ".join(filter(None, (first_name, last_name))).strip()
-            if name:
-                names[user_id] = name
-        return names
-
     def list_pending(self) -> List[ImpugnacionSancion]:
         rows = self.session.exec(
             select(ImpugnacionSancionDB)

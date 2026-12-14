@@ -22,14 +22,11 @@ class ListAppealHistoryUseCase:
         self.appeal_repo = appeal_repo
 
     def execute(self, estado: Optional[EstadoImpugnacion]) -> List[Dict[str, Any]]:
-        appeals = self.appeal_repo.list_history(estado)
-        names = self.appeal_repo.list_patient_names({appeal.paciente_id for appeal in appeals})
         return [
             {
                 "appeal_id": appeal.id,
                 "sancion_id": appeal.sancion_id,
                 "paciente_id": appeal.paciente_id,
-                "paciente_nombre": names.get(appeal.paciente_id),
                 "motivo": appeal.motivo,
                 "evidencia_url": appeal.evidencia_url,
                 "estado": appeal.estado.value,
@@ -37,7 +34,7 @@ class ListAppealHistoryUseCase:
                 "resolved_at": appeal.resolved_at,
                 "motivo_rechazo": appeal.motivo_rechazo,
             }
-            for appeal in appeals
+            for appeal in self.appeal_repo.list_history(estado)
         ]
 
 
@@ -48,20 +45,17 @@ class ListPendingAppealsUseCase:
         self.appeal_repo = appeal_repo
 
     def execute(self) -> List[Dict[str, Any]]:
-        appeals = self.appeal_repo.list_pending()
-        names = self.appeal_repo.list_patient_names({appeal.paciente_id for appeal in appeals})
         return [
             {
                 "appeal_id": appeal.id,
                 "sancion_id": appeal.sancion_id,
                 "paciente_id": appeal.paciente_id,
-                "paciente_nombre": names.get(appeal.paciente_id),
                 "motivo": appeal.motivo,
                 "evidencia_url": appeal.evidencia_url,
                 "estado": appeal.estado.value,
                 "created_at": appeal.created_at,
             }
-            for appeal in appeals
+            for appeal in self.appeal_repo.list_pending()
         ]
 
 

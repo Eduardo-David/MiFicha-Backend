@@ -192,9 +192,6 @@ class IMediaStorageService(abc.ABC):
 
 
 class IAppealRepository(abc.ABC):
-    def list_patient_names(self, patient_ids: set[uuid.UUID]) -> dict[uuid.UUID, str]:
-        return {}
-
     """Port for ImpugnacionSancion persistence and admin review queries."""
 
     @abc.abstractmethod
