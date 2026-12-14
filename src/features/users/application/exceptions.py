@@ -16,6 +16,13 @@ class InvalidCredentialsException(ApplicationException):
         super().__init__(message)
 
 
+class AccountInactiveException(ApplicationException):
+    """Raised after successful credential verification for an inactive account."""
+
+    def __init__(self) -> None:
+        super().__init__("Tu cuenta fue desactivada.")
+
+
 class InvalidTokenException(ApplicationException):
     """Raised when a token cannot be validated, is expired, or is malformed."""
 

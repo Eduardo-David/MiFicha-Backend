@@ -107,11 +107,11 @@ def test_staff_profile_details_and_partial_edits(staff_client):
     assert client.get("/api/v1/usuarios/perfil", headers=doctor).json() == updated.json()
 
 
-@pytest.mark.parametrize("is_admin", [False, True])
-def test_staff_password_change(staff_client, is_admin):
-    client, doctor, admin, _, _, _, _ = staff_client
-    headers = admin if is_admin else doctor
-    email = "admin@example.com" if is_admin else "doctor@example.com"
+@pytest.mark.parametrize("role", ["doctor", "admin", "patient"])
+def test_authenticated_user_can_change_password(staff_client, role):
+    client, doctor, admin, patient, _, _, _ = staff_client
+    headers = {"doctor": doctor, "admin": admin, "patient": patient}[role]
+    email = f"{role}@example.com"
     change = "/api/v1/auth/change-password"
     request = {"current_password": OLD_PASSWORD, "new_password": NEW_PASSWORD}
     assert client.post(change, headers=headers, json={**request, "current_password": "wrong"}).status_code == 401
@@ -125,7 +125,8 @@ def test_staff_password_change(staff_client, is_admin):
     changed = client.post(change, headers=headers, json={**request, "confirm_password": NEW_PASSWORD})
     assert changed.status_code == 200
     assert changed.json()["must_change_password"] is False
-    assert client.get("/api/v1/auth/me", headers=headers).json()["must_change_password"] is False
+    if role != "patient":
+        assert client.get("/api/v1/auth/me", headers=headers).json()["must_change_password"] is False
 
     login = "/api/v1/auth/login"
     assert client.post(login, json={"email": email, "password": OLD_PASSWORD}).status_code == 401

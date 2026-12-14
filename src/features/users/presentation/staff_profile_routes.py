@@ -114,12 +114,12 @@ def update_staff_profile(
 @staff_profile_router.post("/auth/change-password", response_model=ChangePasswordResponse)
 def change_staff_password(
     request: ChangePasswordRequest,
-    staff: User = Depends(require_staff_profile),
+    user: User = Depends(require_roles("doctor", "admin", "patient")),
     change: ChangeStaffPasswordUseCase = Depends(get_change_staff_password_use_case),
 ) -> ChangePasswordResponse:
     try:
         change.execute(
-            staff.id,
+            user.id,
             request.current_password.get_secret_value(),
             request.new_password.get_secret_value(),
             request.confirm_password.get_secret_value() if request.confirm_password else None,

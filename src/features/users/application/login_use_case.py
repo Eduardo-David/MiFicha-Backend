@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any, Dict
 
-from src.features.users.application.exceptions import InvalidCredentialsException
+from src.features.users.application.exceptions import AccountInactiveException, InvalidCredentialsException
 from src.features.users.application.ports import ITokenService
 from src.features.users.domain.ports import IPasswordHasher, IUserRepository
 
@@ -43,7 +43,7 @@ class LoginUseCase:
             raise InvalidCredentialsException()
 
         if not user.is_active:
-            raise InvalidCredentialsException()
+            raise AccountInactiveException()
 
         access_token = self.token_service.create_access_token(
             {"sub": str(user.id), "role": user.role}

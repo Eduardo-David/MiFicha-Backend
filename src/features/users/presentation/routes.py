@@ -12,6 +12,7 @@ from sqlmodel import Session
 
 from src.core.database import get_session
 from src.features.users.application.exceptions import (
+    AccountInactiveException,
     InvalidCredentialsException,
     InvalidTokenException,
     EntityAlreadyExistsException,
@@ -252,6 +253,8 @@ def login(
     try:
         auth_result = use_case.authenticate(email=request.email, password=request.password)
         return TokenResponse(**auth_result)
+    except AccountInactiveException as exc:
+        raise HTTPException(status_code=403, detail={"code": "ACCOUNT_INACTIVE", "message": str(exc)}) from exc
     except InvalidCredentialsException:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

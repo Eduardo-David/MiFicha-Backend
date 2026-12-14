@@ -100,7 +100,7 @@ class ChangeStaffPasswordUseCase:
 
         with self.uow:
             user = self.user_repo.lock_by_id(user_id)
-            if user is None or not user.is_active or user.role not in ("doctor", "admin"):
+            if user is None or not user.is_active or user.role not in ("doctor", "admin", "patient"):
                 raise InvalidCredentialsException()
             if not self.password_hasher.verify(current_password, user.password_hash):
                 raise InvalidCredentialsException("Contraseña actual incorrecta")

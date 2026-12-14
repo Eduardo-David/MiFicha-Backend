@@ -325,7 +325,16 @@ def test_admin_deactivates_doctor_blocks_login_and_tokens(staff_setup) -> None:
         "/api/v1/auth/login",
         json={"email": doctor.email, "password": "DoctorPass123!"},
     )
-    assert login_resp.status_code == 401
+    assert login_resp.status_code == 403
+    assert login_resp.json() == {
+        "detail": {"code": "ACCOUNT_INACTIVE", "message": "Tu cuenta fue desactivada."}
+    }
+    wrong_password = client.post(
+        "/api/v1/auth/login",
+        json={"email": doctor.email, "password": "IncorrectPass123!"},
+    )
+    assert wrong_password.status_code == 401
+    assert wrong_password.json() == {"detail": "Incorrect email or password"}
 
     services_resp = client.get(
         "/api/v1/services",
